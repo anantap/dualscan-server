@@ -51,8 +51,21 @@ udevadm trigger --subsystem-match=usb || true
 # The iPad's "Shut down" button.
 cat > /etc/sudoers.d/dualscan <<'EOF'
 dualscan ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff
+dualscan ALL=(root) NOPASSWD: /usr/bin/systemctl start --no-block dualscan-update.service
 EOF
 chmod 440 /etc/sudoers.d/dualscan
+
+# The iPad's "Update" button: fetch main and run this script again (it restarts Dual Scan at the end).
+git -C "$SRC" rev-parse HEAD > /opt/dualscan/version
+cat > /etc/systemd/system/dualscan-update.service <<EOF
+[Unit]
+Description=Update Dual Scan
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c 'git -C $SRC fetch -q origin main && git -C $SRC reset -q --hard origin/main && exec $SRC/install.sh'
+EOF
 
 cat > /etc/systemd/system/dualscan.service <<EOF
 [Unit]
@@ -65,7 +78,7 @@ User=dualscan
 Group=dualscan
 WorkingDirectory=$SRC/server
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/usr/bin/python3 -m dualscan --port 80 --data $DATA --sane $SANE --web $SRC/web --allow-shutdown
+ExecStart=/usr/bin/python3 -m dualscan --port 80 --data $DATA --sane $SANE --web $SRC/web --allow-shutdown --version-file /opt/dualscan/version
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=always
 RestartSec=3

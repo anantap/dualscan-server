@@ -177,6 +177,30 @@ function update() {
   if (screen === 'connect') updateConnect();
   if (screen === 'work') updateWork();
   if (S.message) toast(S.message, () => post('/api/message/dismiss'));
+  updateUpdate(screen);
+}
+
+// ---------------------------------------------------------------- updates over the air
+
+let bootVersion;
+function updateUpdate(screen) {
+  const u = S.update;
+  if (!u) return;
+  if (bootVersion === undefined) { bootVersion = u.current; post('/api/update/check'); }
+  else if (u.current && u.current !== bootVersion) { location.reload(); return; }
+  const busy = S.queueRunning || S.previewRunning;
+  $('updateChip').hidden = !u.available || u.updating || screen !== 'work';
+  $('updateChip').disabled = busy;
+  $('updateBar').hidden = !(u.updating || (u.available && screen !== 'work'));
+  $('updateText').textContent = u.updating ? 'Updating the stick. It restarts in a few minutes; the roll stays.' : 'A new version of Dual Scan is available.';
+  $('updateBtn').hidden = u.updating;
+  $('updateBtn').disabled = busy;
+}
+
+function startUpdate() {
+  const notes = S.update.notes.length ? '\n\nWhat is new:\n' + S.update.notes.map(n => '• ' + n).join('\n') : '';
+  if (!confirm(`Update the stick?${notes}\n\nIt takes a few minutes and restarts. Your roll stays.`)) return;
+  post('/api/update').catch(e => toast(e.message));
 }
 
 function updateConnect() {
@@ -493,6 +517,7 @@ function bind() {
   $('rollName').onchange = () => post('/api/roll', { name: $('rollName').value });
   $('rollName').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
   $('film').onclick = e => { const v = e.target.dataset.v; if (v) { S.roll.film = v; post('/api/roll', { film: v }); renderAll(); update(); } };
+  $('updateChip').onclick = $('updateBtn').onclick = startUpdate;
   $('newRoll').onclick = () => {
     const scanned = allFrames().filter(isScanned);
     if (scanned.length) {

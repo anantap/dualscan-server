@@ -129,6 +129,7 @@ class Controller:
                 "message": self.message,
                 "diskFree": self._disk_free(),
                 "canShutDown": self.can_shut_down,
+                "update": self.updater.to_json() if self.updater else None,
                 "roll": {"name": self.roll_name, "film": self.film, "filmBase": self.film_base,
                          "baseSource": self.base_source, "settings": self.settings, "strip": self.strip_number},
                 "frames": [f.to_json() for f in self.frames],
@@ -142,6 +143,7 @@ class Controller:
             return None
 
     can_shut_down = False
+    updater = None
 
     def shut_down(self):
         """Turns the stick off cleanly (systemd, allowed for this user by install.sh)."""

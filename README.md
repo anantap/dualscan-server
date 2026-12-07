@@ -27,6 +27,11 @@ land in the iPad's share sheet: Save to Photos, Save to Files, AirDrop.
 
 Turn the stick off with the power button in the page's top bar, not by pulling the plug.
 
+Updates come over the air: the stick looks on GitHub for a newer version at start-up and
+every six hours, and the page then shows an Update button (not while it scans). The stick
+fetches the new version, runs `install.sh` again and restarts; the page reloads by itself.
+A stick installed before this feature needs `install.sh` run by hand once.
+
 ## How it works
 
 - `scripts/build-sane.sh` builds SANE's `avision` driver from a pinned master commit

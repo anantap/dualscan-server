@@ -17,6 +17,7 @@ def main():
     ap.add_argument("--web", default=os.path.join(here, "..", "..", "web"))
     ap.add_argument("--simulate", action="store_true", help="a simulated Dual IV instead of the real one")
     ap.add_argument("--allow-shutdown", action="store_true", help="offer to turn the computer off (needs sudo for systemctl poweroff)")
+    ap.add_argument("--version-file", help="the installed commit, written by install.sh; turns on updates from the iPad")
     ap.add_argument("--speed", type=float, default=1.0, help="simulator time factor (0.1 is ten times faster)")
     a = ap.parse_args()
 
@@ -34,6 +35,10 @@ def main():
     os.makedirs(a.data, exist_ok=True)
     c = Controller(make, a.data)
     c.can_shut_down = a.allow_shutdown
+    if a.version_file:
+        from .updater import Updater
+        c.updater = Updater(c, a.version_file)
+        c.updater.start()
     threading.Thread(target=c.run, daemon=True, name="scanner").start()
     print(f"Dual Scan on http://{a.host}:{a.port} · rolls in {a.data}", flush=True)
     serve(c, os.path.realpath(a.web), a.host, a.port)

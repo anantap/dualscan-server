@@ -1,5 +1,6 @@
 """The web server: the iPad page, the API, and a stream of state changes."""
 import json
+import threading
 import mimetypes
 import os
 import re
@@ -97,6 +98,9 @@ def serve(controller, web_root, host, port):
                 "/api/roll/new": lambda: c.new_roll(b.get("name")),
                 "/api/message/dismiss": self._dismiss,
                 "/api/shutdown": c.shut_down,
+                "/api/update/check": lambda: c.updater and threading.Thread(
+                    target=c.updater.check, kwargs={"max_age": 600}, daemon=True).start(),
+                "/api/update": lambda: bool(c.updater) and c.updater.apply(),
             }
             if path not in actions:
                 return self._json({"error": "not found"}, 404)
