@@ -1,0 +1,51 @@
+# Dual Scan server
+
+Control a Konica Minolta Dimage Scan Dual IV from an iPad. A small computer next to
+the scanner (an Intel Compute Stick works) runs the scanner; the iPad shows the page,
+over Wi-Fi.
+
+It works like Dual Scan for the Mac: the strip is previewed as soon as the holder is in,
+you pick frames for the scan queue, the raw 16-bit scans stay on the stick, and you make
+a base edit (negative to positive, exposure, contrast, colour) live on the iPad.
+Exports (JPEG, 16-bit TIFF or the raw scan) are rendered at full size on the stick and
+land in the iPad's share sheet: Save to Photos, Save to Files, AirDrop.
+
+## Setting up the stick
+
+1. Install Debian 13 on it (the netinst image, no desktop; tick "SSH server" if you like),
+   with Wi-Fi on your home network.
+2. Log in and run:
+
+   ```
+   curl -fsSL https://raw.githubusercontent.com/anantap/dualscan-server/main/install.sh | sudo bash
+   ```
+
+   The first time builds the scanner driver, which takes 10 to 20 minutes on a Compute Stick.
+   Running it again later updates everything.
+3. Plug in the scanner, turn it on, and open **http://dualscan.local** on the iPad.
+   In Safari: Share › Add to Home Screen, and it opens like an app.
+
+Turn the stick off with the power button in the page's top bar, not by pulling the plug.
+
+## How it works
+
+- `scripts/build-sane.sh` builds SANE's `avision` driver from a pinned master commit
+  (the Dual IV is not in a SANE release yet) with our patch, into `/opt/dualscan/sane`.
+- `server/dualscan/` is the server, in Python with NumPy and Pillow (Debian packages):
+  - `sane.py` talks to the driver through ctypes,
+  - `controller.py` owns the scanner (one thread) and the roll,
+  - `imaging.py` writes TIFFs and renders exports,
+  - `web.py` serves the page, the API and a stream of state changes.
+- `web/` is the page. `converter.js` is the same negative conversion as the Mac app
+  (and `imaging.py`); the iPad edits on a copy of about 2000 pixels and the stick renders
+  the full-size export with the same numbers.
+- Rolls are kept in `/var/lib/dualscan/<date> <roll>/Raw/`.
+
+## Trying it without the scanner
+
+```
+cd server
+python3 -m dualscan --simulate --data /tmp/rolls
+```
+
+and open http://localhost:8080. `--speed 0.2` makes the simulated scanner five times faster.

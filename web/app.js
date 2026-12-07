@@ -1,0 +1,582 @@
+// Dual Scan on the iPad: watches the stick's state, edits on a copy of each frame,
+// and asks the stick for full-size exports.
+import * as conv from './converter.js';
+
+const $ = id => document.getElementById(id);
+const THUMB_EDGE = 360;
+const SLIDERS = [
+  ['exposure', 'Exposure', -100, 100, 0],
+  ['contrast', 'Contrast', 0, 100, 30],
+  ['black', 'Blacks', -50, 50, 0],
+  ['white', 'Whites', -50, 50, 0],
+  ['temp', 'Temperature', -100, 100, 0],
+  ['tint', 'Tint', -100, 100, 0],
+  ['saturation', 'Saturation', 0, 200, 100],
+];
+const DEFAULT_EDIT = { exposure: 0, contrast: 30, black: 0, white: 0, temp: 0, tint: 0, saturation: 100, wb: [0, 0, 0] };
+
+let S = null;                       // the stick's state
+const cache = new Map();            // number → { version, src, rotation, display, thumb, hist, base }
+const local = new Map();            // number → { edit, rotation, until }: edits not yet echoed back
+let selected = null;                // frame number on the stage
+let selection = new Set();
+let selectMode = false;
+let showNegative = false;
+let picking = null;                 // 'base' | 'grey'
+let warmupEnd = 0;
+let exportSize = 0;
+
+// ---------------------------------------------------------------- talking to the stick
+
+async function post(path, body = {}) {
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return r.ok ? r.json().catch(() => ({})) : Promise.reject(new Error((await r.json().catch(() => ({}))).error || r.statusText));
+}
+
+function connect() {
+  const es = new EventSource('/api/events');
+  es.onmessage = e => onState(JSON.parse(e.data));
+  es.onerror = () => { $('statusText').textContent = 'Reconnecting to the stick…'; };
+}
+
+const fetching = new Set();
+async function loadSource(f) {
+  if (fetching.has(f.number)) return;
+  fetching.add(f.number);
+  try {
+    const r = await fetch(`/api/frames/${f.number}/source?v=${f.sourceVersion}`);
+    if (!r.ok) return;
+    const w = +r.headers.get('X-Width'), h = +r.headers.get('X-Height');
+    const src = { w, h, data: new Uint16Array(await r.arrayBuffer()) };
+    const c = { version: f.sourceVersion, src, hist: conv.histogram(src), base: conv.estimateBase(src) };
+    cache.set(f.number, c);
+    makeDisplay(f.number);
+    renderAll();
+  } finally {
+    fetching.delete(f.number);
+    // A newer version may have arrived meanwhile.
+    const now = allFrames().find(x => x.number === f.number);
+    if (now && now.sourceVersion && cache.get(f.number)?.version !== now.sourceVersion) loadSource(now);
+  }
+}
+
+// ---------------------------------------------------------------- state
+
+function allFrames() { return S ? [...S.earlier, ...S.frames] : []; }
+function frame(n) { return allFrames().find(f => f.number === n); }
+function isScanned(f) { return f.phase === 'scanned' || f.phase === 'exported'; }
+
+function editOf(f) {
+  const l = local.get(f.number);
+  return l ? l.edit : { ...DEFAULT_EDIT, ...f.edit };
+}
+function rotationOf(f) {
+  const l = local.get(f.number);
+  return l && l.rotation != null ? l.rotation : f.rotation;
+}
+
+function onState(s) {
+  const first = !S;
+  S = s;
+  const now = Date.now();
+  for (const [n, l] of local) if (l.until < now) local.delete(n);
+  if (s.scanner.connection === 'warming') warmupEnd = now + s.scanner.warmupLeft * 1000;
+
+  for (const f of allFrames()) {
+    if (f.sourceVersion && cache.get(f.number)?.version !== f.sourceVersion) loadSource(f);
+    const c = cache.get(f.number);
+    if (c && c.rotation !== rotationOf(f)) makeDisplay(f.number);
+  }
+  const numbers = new Set(allFrames().map(f => f.number));
+  if (selected == null || !numbers.has(selected)) selected = S.frames[0]?.number ?? null;
+  selection = new Set([...selection].filter(n => numbers.has(n)));
+  if (!selection.size && selected != null) selection.add(selected);
+
+  update();
+  if (first) renderAll();
+}
+
+// ---------------------------------------------------------------- conversion
+
+function rollBase() {
+  if (S.roll.baseSource !== 'measured' && S.roll.filmBase) return S.roll.filmBase;
+  const bases = allFrames().map(f => cache.get(f.number)?.base).filter(Boolean);
+  return bases.length ? [0, 1, 2].map(c => Math.min(...bases.map(b => b[c]))) : null;
+}
+
+/** The conversion is shared by the roll: scanned frames when there are any, else the previews. */
+function rollAnalysis() {
+  const scanned = allFrames().filter(isScanned).map(f => cache.get(f.number)?.hist).filter(Boolean);
+  const pool = scanned.length ? scanned : S.frames.filter(f => !f.skipped).map(f => cache.get(f.number)?.hist).filter(Boolean);
+  return conv.analyze(pool.length ? conv.mergeHistograms(pool) : null, rollBase());
+}
+
+function makeDisplay(n) {
+  const c = cache.get(n), f = frame(n);
+  if (!c || !f) return;
+  c.rotation = rotationOf(f);
+  c.display = conv.rotate(c.src, c.rotation);
+  c.thumb = conv.downscale(c.display, THUMB_EDGE);
+}
+
+let stageQueued = false, thumbsQueued = new Set();
+function renderAll() { for (const f of allFrames()) thumbsQueued.add(f.number); scheduleRender(); }
+function renderFrame(n) { thumbsQueued.add(n); scheduleRender(); }
+
+function scheduleRender() {
+  if (stageQueued) return;
+  stageQueued = true;
+  requestAnimationFrame(() => {
+    stageQueued = false;
+    if (!S) return;
+    const an = rollAnalysis();
+    drawStage(an);
+    for (const n of thumbsQueued) drawThumb(n, an);
+    thumbsQueued.clear();
+  });
+}
+
+function drawInto(canvas, img, f, an, negative) {
+  if (canvas.width !== img.w || canvas.height !== img.h) { canvas.width = img.w; canvas.height = img.h; }
+  const ctx = canvas.getContext('2d');
+  const id = ctx.createImageData(img.w, img.h);
+  if (negative) conv.renderNegative(img, id.data);
+  else conv.render(img, conv.params(an, editOf(f), S.roll.film), id.data);
+  ctx.putImageData(id, 0, 0);
+}
+
+function drawStage(an) {
+  const f = frame(selected), c = f && cache.get(f.number), canvas = $('canvas');
+  const empty = $('stageEmpty');
+  if (!c?.display) {
+    canvas.hidden = true;
+    empty.textContent = !f ? '' : f.phase === 'previewing' ? 'Previewing…' : 'Not previewed yet';
+    return;
+  }
+  canvas.hidden = false;
+  empty.textContent = '';
+  drawInto(canvas, c.display, f, an, showNegative);
+}
+
+function drawThumb(n, an) {
+  const el = document.querySelector(`.thumb[data-n="${n}"] canvas`);
+  const f = frame(n), c = cache.get(n);
+  if (el && f && c?.thumb) drawInto(el, c.thumb, f, an, false);
+}
+
+// ---------------------------------------------------------------- the page
+
+function update() {
+  const sc = S.scanner;
+  const hasPreviews = allFrames().some(f => cache.has(f.number) || f.sourceVersion);
+  const screen = sc.connection !== 'ready' && !hasPreviews ? 'connect'
+    : !sc.holderIn && !hasPreviews ? 'insert' : 'work';
+  $('connect').hidden = screen !== 'connect';
+  $('insert').hidden = screen !== 'insert';
+  $('work').hidden = screen !== 'work';
+  if (screen === 'connect') updateConnect();
+  if (screen === 'work') updateWork();
+  if (S.message) toast(S.message, () => post('/api/message/dismiss'));
+}
+
+function updateConnect() {
+  const c = S.scanner.connection;
+  const order = ['searching', 'opening', 'warming', 'ready'];
+  const at = order.indexOf(c);
+  const state = { plug: at > 0 ? 'done' : 'now', warm: at >= 3 ? 'done' : at >= 1 ? 'now' : 'todo', cal: at >= 2 ? 'done' : 'todo', holder: 'todo' };
+  if (c === 'failed') Object.assign(state, { plug: 'now', warm: 'todo', cal: 'todo' });
+  for (const el of document.querySelectorAll('.step')) el.className = 'step ' + state[el.dataset.step];
+  $('plugDetail').textContent = c === 'searching' ? 'Looking for a Dimage Scan Dual IV on USB' : `${S.scanner.name || 'Scanner'} is answering`;
+  $('skipWarmup').hidden = c !== 'warming' || S.scanner.simulated;
+  $('retry').hidden = c !== 'failed';
+  $('connectMessage').textContent = c === 'failed' ? S.scanner.message || 'The scanner stopped answering.' : '';
+}
+
+function tickClock() {
+  if (S?.scanner.connection === 'warming') {
+    const s = Math.max(0, Math.round((warmupEnd - Date.now()) / 1000));
+    $('warmClock').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  } else if (S?.scanner.connection === 'opening') {
+    $('warmClock').textContent = '…';
+  } else $('warmClock').textContent = '';
+}
+setInterval(tickClock, 500);
+
+function updateWork() {
+  const r = S.roll, sc = S.scanner;
+  if (document.activeElement !== $('rollName')) $('rollName').value = r.name;
+  setSeg($('film'), r.film);
+  $('statusName').textContent = sc.name || 'No scanner';
+  $('statusText').textContent = statusText();
+  $('newRoll').disabled = S.queueRunning || S.previewRunning;
+  $('shutDown').hidden = !S.canShutDown;
+  $('shutDown').disabled = S.queueRunning;
+
+  // Scan card
+  const dpi = $('dpi');
+  if (dpi.dataset.list !== String(sc.resolutions)) {
+    dpi.innerHTML = sc.resolutions.map((v, i, a) => `<button data-v="${v}">${v}${i === a.length - 1 ? ' dpi' : ''}</button>`).join('');
+    dpi.dataset.list = String(sc.resolutions);
+  }
+  setSeg(dpi, String(r.settings.dpi));
+  $('ae').checked = r.settings.autoExposure;
+  $('af').checked = r.settings.autofocus;
+  $('ms').checked = r.settings.multiSample;
+
+  const sel = selectedFrames().filter(f => S.frames.includes(f));
+  const canQueue = sel.filter(f => f.phase === 'previewed' && !f.skipped), inQueue = sel.filter(f => f.phase === 'queued');
+  const q = $('queueToggle');
+  q.textContent = inQueue.length && !canQueue.length ? 'Remove from queue' : canQueue.length > 1 ? `Add ${canQueue.length} to queue` : 'Add to queue';
+  q.disabled = !canQueue.length && !inQueue.length;
+  const skippable = sel.filter(f => !isScanned(f));
+  $('skipToggle').textContent = skippable.length && skippable.every(f => f.skipped) ? 'Unskip' : 'Skip';
+  $('skipToggle').disabled = !skippable.length;
+  const queued = S.frames.filter(f => f.phase === 'queued').length;
+  const st = $('startQueue');
+  st.textContent = S.queueRunning ? (S.pauseRequested ? 'Pausing…' : 'Pause after this frame') : queued ? `Scan ${queued} frame${queued > 1 ? 's' : ''}` : 'Scan';
+  st.disabled = S.queueRunning ? S.pauseRequested : !queued;
+  st.classList.toggle('primary', !S.queueRunning);
+
+  // Edit card
+  const targets = editTargets();
+  $('editTarget').textContent = targets.length > 1 ? `${targets.length} frames` : selected != null ? `Frame ${String(selected).padStart(2, '0')}` : '';
+  const f = frame(selected);
+  if (f) {
+    const e = editOf(f);
+    for (const [k] of SLIDERS) {
+      const input = document.querySelector(`#sliders input[data-k="${k}"]`);
+      if (input && !input.matches(':active') && document.activeElement !== input) { input.value = e[k]; input.nextElementSibling.textContent = Math.round(e[k]); }
+    }
+  }
+  $('resetBase').hidden = r.baseSource === 'measured';
+  $('pickBase').classList.toggle('on', picking === 'base');
+  $('pickGrey').classList.toggle('on', picking === 'grey');
+  $('canvasWrap').classList.toggle('picking', !!picking);
+  $('pickHint').hidden = !picking;
+  $('pickHint').textContent = picking === 'base' ? 'Tap bare, unexposed film' : 'Tap something that should be grey or white';
+
+  // Export card
+  const scans = selectedFrames().filter(isScanned);
+  $('export').textContent = scans.length > 1 ? `Export ${scans.length} scans` : 'Export scan';
+  $('export').disabled = !scans.length || exporting;
+  if (!exporting) $('exportRoll').textContent = 'Export whole roll';
+  $('exportRoll').disabled = !allFrames().some(isScanned) || exporting;
+  setSeg($('size'), String(exportSize));
+
+  // Stage
+  $('stageLabel').textContent = f ? f.name : '';
+  $('negative').classList.toggle('on', showNegative);
+  $('rotate').disabled = !cache.get(selected)?.display;
+  $('detail').textContent = f ? detail(f) : '';
+  updatePill();
+  updateStrip();
+  $('eject').disabled = S.queueRunning || S.previewRunning || !sc.holderIn;
+  $('selectMode').classList.toggle('on', selectMode);
+  $('selectMode').textContent = selectMode ? 'Done' : 'Select';
+  scheduleRender();
+}
+
+function statusText() {
+  const free = S.diskFree != null ? S.diskFree / 1e9 : null;
+  const text = statusWords();
+  return free != null && free < 10 ? `${text} · ${free.toFixed(1)} GB free` : text;
+}
+
+function statusWords() {
+  const sc = S.scanner;
+  if (sc.connection === 'failed') return 'Scanner problem: ' + (sc.message || '');
+  if (sc.connection !== 'ready') return 'Connecting…';
+  if (S.previewRunning) return 'Reading the strip';
+  if (S.queueRunning && S.active) return `Scanning frame ${String(S.active).padStart(2, '0')}`;
+  if (!sc.holderIn) return 'Insert the next strip';
+  return 'Ready';
+}
+
+function detail(f) {
+  if (isScanned(f) && f.fullSize) return `${f.fullSize[0]} × ${f.fullSize[1]} · 16-bit` + (f.focus != null ? ` · focus ${f.focus}` : '');
+  if (f.exposure) return `R ${f.exposure[0]} · G ${f.exposure[1]} · B ${f.exposure[2]}`;
+  return '';
+}
+
+function updatePill() {
+  const a = S.active != null ? frame(S.active) : null;
+  let text = null, button = null;
+  if (S.previewRunning && a) text = `Previewing frame ${a.position} of 6`;
+  else if (S.queueRunning && a) {
+    const done = S.frames.filter(isScanned).length, left = S.frames.filter(f => f.phase === 'queued').length;
+    text = `Frame ${a.name} · ${done + 1} of ${done + left + 1}`;
+    button = S.pauseRequested ? 'Pausing…' : 'Pause';
+  }
+  $('pill').hidden = !text;
+  if (!text) return;
+  $('pillText').textContent = text;
+  $('pillBar').style.width = `${Math.round((a.progress || 0) * 100)}%`;
+  $('pillButton').hidden = !button;
+  $('pillButton').textContent = button || '';
+}
+
+function phaseDots(f) {
+  const filled = { empty: 0, previewing: 0, previewed: 1, queued: 2, scanning: 2, scanned: 3, exported: 4 }[f.phase];
+  const busy = f.phase === 'previewing' ? 0 : f.phase === 'scanning' ? 2 : -1;
+  return `<span class="pd${f.skipped ? ' skip' : ''}">` + [0, 1, 2, 3].map(i => `<i class="${i === busy ? 'b' : i < filled ? 'f' : ''}"></i>`).join('') + '</span>';
+}
+
+function updateStrip() {
+  const strip = $('strip');
+  const groups = [];
+  const byStrip = new Map();
+  for (const f of S.earlier) {
+    const k = Math.floor((f.number - 1) / 6) + 1;
+    if (!byStrip.has(k)) byStrip.set(k, []);
+    byStrip.get(k).push(f);
+  }
+  for (const [k, list] of byStrip) groups.push([`Strip ${k}`, list]);
+  groups.push([`Strip ${S.roll.strip}`, S.frames]);
+  const key = groups.map(([l, list]) => l + list.map(f => f.number).join(',')).join('|');
+  if (strip.dataset.key !== key) {
+    strip.innerHTML = groups.map(([label, list]) =>
+      `<div class="stripsep">${label}</div>` + list.map(f =>
+        `<div class="thumb" data-n="${f.number}"><div class="pic"><canvas></canvas></div><div class="meta"><span>${f.name}</span><span class="dots-slot"></span></div></div>`).join('')).join('');
+    strip.dataset.key = key;
+    renderAll();
+  }
+  for (const f of allFrames()) {
+    const el = strip.querySelector(`.thumb[data-n="${f.number}"]`);
+    if (!el) continue;
+    el.classList.toggle('sel', f.number === selected);
+    el.classList.toggle('multi', f.number !== selected && selection.has(f.number));
+    el.classList.toggle('skipped', f.skipped);
+    const dots = phaseDots(f);
+    const slot = el.querySelector('.dots-slot');
+    if (slot.innerHTML !== dots) slot.innerHTML = dots;
+  }
+}
+
+function setSeg(el, value) {
+  for (const b of el.querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === value);
+}
+
+function selectedFrames() { return [...selection].sort((a, b) => a - b).map(frame).filter(Boolean); }
+function editTargets() { return selectedFrames().filter(f => cache.get(f.number)?.display); }
+
+// ---------------------------------------------------------------- editing
+
+const pendingPosts = new Map();
+function setLocal(f, changes) {
+  const l = local.get(f.number) || { edit: editOf(f), rotation: rotationOf(f) };
+  if (changes.edit) l.edit = { ...l.edit, ...changes.edit };
+  if (changes.rotation != null) l.rotation = changes.rotation;
+  l.until = Date.now() + 4000;          // the stick's echo can lag behind a fast slider
+  local.set(f.number, l);
+  clearTimeout(pendingPosts.get(f.number));
+  pendingPosts.set(f.number, setTimeout(() => {
+    post(`/api/frames/${f.number}/edit`, { edit: l.edit, rotation: l.rotation }).catch(e => toast(e.message));
+  }, 250));
+}
+
+function buildSliders() {
+  $('sliders').innerHTML = SLIDERS.map(([k, label, min, max, def]) =>
+    `<label class="slider"><span>${label}</span><input type="range" data-k="${k}" min="${min}" max="${max}" step="1" value="${def}"><span>${def}</span></label>`).join('');
+  for (const input of document.querySelectorAll('#sliders input')) {
+    input.addEventListener('input', () => {
+      const k = input.dataset.k, v = +input.value;
+      input.nextElementSibling.textContent = v;
+      // With several frames selected, the slider that moved goes to all of them.
+      for (const f of editTargets()) { setLocal(f, { edit: { [k]: v } }); renderFrame(f.number); }
+    });
+    // Double-tap the label to reset that slider.
+    input.previousElementSibling.addEventListener('dblclick', () => {
+      const def = SLIDERS.find(s => s[0] === input.dataset.k)[4];
+      input.value = def;
+      input.dispatchEvent(new Event('input'));
+    });
+  }
+}
+
+// ---------------------------------------------------------------- export
+
+let exporting = false;
+async function exportFrames(list) {
+  const formats = [...document.querySelectorAll('#formats input:checked')].map(i => i.value);
+  if (!formats.length) return toast('Choose at least one format.');
+  exporting = true;
+  update();
+  const an = rollAnalysis();
+  const files = [];
+  const btn = list.length > 1 || formats.length > 1 ? $('exportRoll') : $('export');
+  try {
+    let i = 0;
+    const total = list.length * formats.length;
+    for (const f of list) {
+      // The stick renders with the edit it has; make sure the latest one is there.
+      clearTimeout(pendingPosts.get(f.number));
+      const l = local.get(f.number);
+      if (l) await post(`/api/frames/${f.number}/edit`, { edit: l.edit, rotation: l.rotation });
+      for (const format of formats) {
+        $('export').textContent = $('exportRoll').textContent = `Exporting ${++i} of ${total}…`;
+        const r = await fetch(`/api/frames/${f.number}/export`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ format, analysis: an, maxEdge: exportSize || null, quality: 92 }),
+        });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+        const name = r.headers.get('X-Filename');
+        const blob = await r.blob();
+        files.push(new File([blob], name, { type: blob.type }));
+      }
+    }
+    showShare(files);
+  } catch (e) {
+    toast('Export failed: ' + e.message);
+  } finally {
+    exporting = false;
+    update();
+  }
+}
+
+let shareFiles = [];
+function showShare(files) {
+  shareFiles = files;
+  for (const a of document.querySelectorAll('#shareLinks a')) URL.revokeObjectURL(a.href);
+  $('shareTitle').textContent = files.length > 1 ? `${files.length} files ready` : 'Ready';
+  const mb = files.reduce((s, f) => s + f.size, 0) / 1e6;
+  const canShare = navigator.canShare && navigator.canShare({ files });
+  $('shareText').textContent = `${mb.toFixed(1)} MB. ` + (canShare ? 'Save to Photos or Files, or send them on.' : 'Download them below.');
+  $('shareGo').hidden = !canShare;
+  $('shareLinks').innerHTML = '';
+  for (const f of files) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(f);
+    a.download = f.name;
+    a.textContent = `↓ ${f.name}`;
+    $('shareLinks').append(a);
+  }
+  $('share').hidden = false;
+}
+
+// ---------------------------------------------------------------- toast
+
+let toastDone = null;
+function toast(text, onClose) {
+  $('toast').innerHTML = '';
+  const span = document.createElement('span');
+  span.textContent = text;
+  const b = document.createElement('button');
+  b.className = 'chip small';
+  b.textContent = 'OK';
+  b.onclick = () => { $('toast').hidden = true; onClose?.(); };
+  $('toast').append(span, b);
+  $('toast').hidden = false;
+  clearTimeout(toastDone);
+  if (!onClose) toastDone = setTimeout(() => { $('toast').hidden = true; }, 6000);
+}
+
+// ---------------------------------------------------------------- input
+
+function select(n) {
+  if (selectMode) {
+    if (selection.has(n) && selection.size > 1) {
+      selection.delete(n);
+      if (selected === n) selected = [...selection][0];
+    } else { selection.add(n); selected = n; }
+  } else {
+    selection = new Set([n]);
+    selected = n;
+  }
+  showNegative = false;
+  update();
+}
+
+function bind() {
+  buildSliders();
+  $('skipWarmup').onclick = () => post('/api/warmup/skip');
+  $('retry').onclick = () => post('/api/retry');
+  $('rollName').onchange = () => post('/api/roll', { name: $('rollName').value });
+  $('rollName').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+  $('film').onclick = e => { const v = e.target.dataset.v; if (v) { S.roll.film = v; post('/api/roll', { film: v }); renderAll(); update(); } };
+  $('newRoll').onclick = () => {
+    if (allFrames().some(isScanned) && !confirm('Start a new roll? The scans of this roll stay on the stick.')) return;
+    post('/api/roll/new').then(() => { cache.clear(); local.clear(); selected = null; selection.clear(); });
+  };
+  $('dpi').onclick = e => { const v = e.target.dataset.v; if (v) post('/api/roll', { settings: { dpi: +v } }); };
+  $('ae').onchange = () => post('/api/roll', { settings: { autoExposure: $('ae').checked } });
+  $('af').onchange = () => post('/api/roll', { settings: { autofocus: $('af').checked } });
+  $('ms').onchange = () => post('/api/roll', { settings: { multiSample: $('ms').checked } });
+  $('queueToggle').onclick = () => {
+    const sel = selectedFrames().filter(f => S.frames.includes(f));
+    const add = sel.some(f => f.phase === 'previewed' && !f.skipped);
+    post('/api/queue', { frames: sel.map(f => f.number), on: add });
+  };
+  $('skipToggle').onclick = () => {
+    const sel = selectedFrames().filter(f => !isScanned(f));
+    post('/api/skip', { frames: sel.map(f => f.number), skipped: !sel.every(f => f.skipped) });
+  };
+  $('startQueue').onclick = () => post(S.queueRunning ? '/api/queue/pause' : '/api/queue/start');
+  $('pillButton').onclick = () => post('/api/queue/pause');
+  $('eject').onclick = () => post('/api/eject');
+  $('shutDown').onclick = () => {
+    if (!confirm('Turn the stick off? Wait for its light to go out before you unplug it.')) return;
+    post('/api/shutdown').then(() => toast('The stick is turning off.'));
+  };
+  $('selectMode').onclick = () => {
+    selectMode = !selectMode;
+    if (!selectMode) selection = new Set(selected != null ? [selected] : []);
+    update();
+  };
+  $('strip').onclick = e => { const t = e.target.closest('.thumb'); if (t) select(+t.dataset.n); };
+  $('negative').onclick = () => { showNegative = !showNegative; update(); };
+  $('rotate').onclick = () => {
+    for (const f of editTargets()) {
+      setLocal(f, { rotation: (rotationOf(f) + 270) % 360 });
+      makeDisplay(f.number);
+      renderFrame(f.number);
+    }
+    update();
+  };
+  $('resetEdit').onclick = () => {
+    for (const f of editTargets()) { setLocal(f, { edit: { ...DEFAULT_EDIT } }); renderFrame(f.number); }
+    update();
+  };
+  $('copyAll').onclick = () => {
+    const src = frame(selected);
+    if (!src) return;
+    const e = editOf(src);
+    for (const f of allFrames()) if (f !== src && cache.get(f.number)?.display) { setLocal(f, { edit: { ...e } }); renderFrame(f.number); }
+    toast('This edit now applies to every frame.');
+  };
+  $('pickBase').onclick = () => { picking = picking === 'base' ? null : 'base'; update(); };
+  $('pickGrey').onclick = () => { picking = picking === 'grey' ? null : 'grey'; update(); };
+  $('resetBase').onclick = () => post('/api/roll', { filmBase: null, baseSource: 'measured' }).then(renderAll);
+  $('canvas').addEventListener('pointerdown', e => {
+    if (!picking) return;
+    const c = cache.get(selected), f = frame(selected);
+    if (!c?.display) return;
+    const rect = e.target.getBoundingClientRect();
+    const x = Math.min(c.display.w - 1, Math.floor((e.clientX - rect.left) / rect.width * c.display.w));
+    const y = Math.min(c.display.h - 1, Math.floor((e.clientY - rect.top) / rect.height * c.display.h));
+    const D = conv.sampleDensity(c.display, x, y, Math.max(2, Math.floor(Math.min(c.display.w, c.display.h) / 200)));
+    if (picking === 'base') {
+      S.roll.filmBase = D; S.roll.baseSource = 'picked';
+      post('/api/roll', { filmBase: D, baseSource: 'picked' });
+      renderAll();
+    } else {
+      // Balance this frame so the tapped spot comes out grey; only this frame changes.
+      const n = conv.normalized(rollAnalysis(), D, S.roll.film === 'slide');
+      const m = (n[0] + n[1] + n[2]) / 3;
+      setLocal(f, { edit: { wb: n.map(v => m - v), temp: 0, tint: 0 } });
+      renderFrame(f.number);
+    }
+    picking = null;
+    update();
+  });
+  $('size').onclick = e => { const v = e.target.dataset.v; if (v != null) { exportSize = +v; update(); } };
+  $('export').onclick = () => exportFrames(selectedFrames().filter(isScanned));
+  $('exportRoll').onclick = () => exportFrames(allFrames().filter(isScanned));
+  $('shareClose').onclick = () => { $('share').hidden = true; };
+  $('shareGo').onclick = async () => {
+    try { await navigator.share({ files: shareFiles }); $('share').hidden = true; }
+    catch (e) { if (e.name !== 'AbortError') toast(e.message); }
+  };
+}
+
+bind();
+connect();

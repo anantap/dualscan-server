@@ -1,0 +1,580 @@
+"""The roll and the scanner, as one state that the iPad watches.
+
+One thread owns the scanner (SANE is not thread-safe). It connects, waits for the lamp,
+previews a strip as soon as the holder goes in, scans the queue and ejects. Everything
+else (the web server) only changes the state under the lock and hands the scanner
+thread a command.
+"""
+import datetime
+import itertools
+import json
+import os
+import queue
+import shutil
+import subprocess
+import threading
+import time
+
+import numpy as np
+
+from . import imaging
+from .scanner import Cancelled, NoHolder, ScannerError
+
+EDIT_EDGE = 2000          # long edge of the copy the iPad edits on
+DEFAULT_EDIT = {"exposure": 0, "contrast": 30, "black": 0, "white": 0,
+                "temp": 0, "tint": 0, "saturation": 100, "wb": [0, 0, 0]}
+EDIT_KEYS = set(DEFAULT_EDIT)
+# Source versions are unique across rolls and restarts, so the iPad never keeps a stale copy.
+_versions = itertools.count(int(time.time() * 1000) % 1_000_000_000)
+
+
+class Frame:
+    def __init__(self, number, position):
+        self.number = number            # on the roll: strip 1 is 1–6, strip 2 is 7–12, …
+        self.position = position        # place in the holder, 1...6
+        self.reset()
+
+    def reset(self):
+        self.phase = "empty"            # empty previewing previewed queued scanning scanned exported
+        self.skipped = False
+        self.progress = 0.0
+        self.rotation = 0
+        self.edit = dict(DEFAULT_EDIT)
+        self.source = None              # what the iPad edits: the preview, then the scan's proxy
+        self.source_version = 0
+        self.full_size = None
+        self.raw_path = None
+        self.exposure = None
+        self.focus = None
+        self.error = None
+
+    @property
+    def name(self):
+        return f"{self.number:02d}"
+
+    @property
+    def scanned(self):
+        return self.phase in ("scanned", "exported")
+
+    def to_json(self):
+        return {
+            "number": self.number, "name": self.name, "position": self.position, "phase": self.phase,
+            "skipped": self.skipped, "progress": round(self.progress, 3), "rotation": self.rotation,
+            "edit": self.edit, "sourceVersion": self.source_version if self.source is not None else 0,
+            "sourceKind": "scan" if self.scanned else ("preview" if self.source is not None else None),
+            "fullSize": self.full_size, "exposure": self.exposure, "focus": self.focus, "error": self.error,
+        }
+
+
+class Controller:
+    def __init__(self, make_scanner, data_root, find_scanner=None):
+        self.make_scanner = make_scanner      # () -> scanner, or None while there is none
+        self.data_root = data_root
+        self.lock = threading.RLock()
+        self.changed = threading.Condition(self.lock)
+        self.version = 0
+        self.commands = queue.Queue()
+        self.scanner = None
+
+        self.connection = "searching"         # searching opening warming ready failed
+        self.connection_message = None
+        self.warmup_until = None
+        self.extra_warmup = 2                 # minutes, after the driver's own lamp wait
+        self.holder_in = False
+        self.preview_running = False
+        self.queue_running = False
+        self.pause_requested = False
+        self.active = None
+        self.message = None
+
+        self.day = datetime.date.today().isoformat()
+        self.roll_name = "Roll 01"
+        self.roll_folder = None
+        self.film = "color"
+        self.film_base = None
+        self.base_source = "measured"
+        self.settings = {"dpi": 3200, "autoExposure": True, "autofocus": True, "multiSample": False,
+                         "exposure": [100, 100, 100]}
+        self.strip_number = 1
+        self.frames = self._strip(1)
+        self.earlier = []                     # scanned frames of earlier strips
+        self._load()
+
+    # State
+
+    def _strip(self, n):
+        return [Frame((n - 1) * 6 + p, p) for p in range(1, 7)]
+
+    def touch(self):
+        """Call with the lock held: tells everyone watching that the state changed."""
+        self.version += 1
+        self.changed.notify_all()
+        self._save_soon()
+
+    def state(self):
+        with self.lock:
+            s = self.scanner
+            return {
+                "version": self.version,
+                "scanner": {
+                    "connection": self.connection, "message": self.connection_message,
+                    "name": getattr(s, "display_name", None), "simulated": getattr(s, "simulated", False),
+                    "warmupLeft": max(0, self.warmup_until - time.time()) if self.warmup_until and self.connection == "warming" else 0,
+                    "extraWarmup": self.extra_warmup, "holderIn": self.holder_in,
+                    "resolutions": getattr(s, "resolutions", [800, 1600, 3200]),
+                },
+                "previewRunning": self.preview_running, "queueRunning": self.queue_running,
+                "pauseRequested": self.pause_requested, "active": self.active.number if self.active else None,
+                "message": self.message,
+                "diskFree": self._disk_free(),
+                "canShutDown": self.can_shut_down,
+                "roll": {"name": self.roll_name, "film": self.film, "filmBase": self.film_base,
+                         "baseSource": self.base_source, "settings": self.settings, "strip": self.strip_number},
+                "frames": [f.to_json() for f in self.frames],
+                "earlier": [f.to_json() for f in self.earlier],
+            }
+
+    def _disk_free(self):
+        try:
+            return shutil.disk_usage(self.data_root).free
+        except OSError:
+            return None
+
+    can_shut_down = False
+
+    def shut_down(self):
+        """Turns the stick off cleanly (systemd, allowed for this user by install.sh)."""
+        with self.lock:
+            if self.queue_running or not self.can_shut_down:
+                return False
+        if self.scanner:
+            self.scanner.cancel()
+        subprocess.Popen(["sudo", "-n", "/usr/bin/systemctl", "poweroff"])
+        return True
+
+    def frame(self, number):
+        for f in self.frames + self.earlier:
+            if f.number == number:
+                return f
+        return None
+
+    # Commands from the iPad
+
+    def queue_frames(self, numbers, on=True):
+        with self.lock:
+            for f in self.frames:
+                if f.number not in numbers:
+                    continue
+                if on and f.phase == "previewed" and not f.skipped:
+                    f.phase = "queued"
+                elif not on and f.phase == "queued":
+                    f.phase = "previewed"
+            self.touch()
+
+    def skip(self, numbers, skipped):
+        with self.lock:
+            for f in self.frames:
+                if f.number in numbers and not f.scanned:
+                    f.skipped = skipped
+                    if skipped and f.phase == "queued":
+                        f.phase = "previewed"
+            self.touch()
+
+    def start_queue(self):
+        with self.lock:
+            if not any(f.phase == "queued" for f in self.frames):
+                return
+        self.commands.put("queue")
+
+    def pause_queue(self):
+        with self.lock:
+            if self.queue_running:
+                self.pause_requested = True
+                self.touch()
+
+    def eject(self):
+        with self.lock:
+            if self.queue_running or self.preview_running or not self.holder_in:
+                return
+        self.commands.put("eject")
+
+    def skip_warmup(self):
+        with self.lock:
+            if self.connection == "warming":
+                self.warmup_until = time.time()
+                self.touch()
+
+    def retry(self):
+        self.commands.put("retry")
+
+    def set_edit(self, number, edit, rotation=None):
+        with self.lock:
+            f = self.frame(number)
+            if not f:
+                return False
+            for k, v in edit.items():
+                if k in EDIT_KEYS:
+                    f.edit[k] = v
+            if rotation is not None:
+                f.rotation = int(rotation) % 360
+            self.touch()
+            return True
+
+    def set_roll(self, changes):
+        with self.lock:
+            if "name" in changes and str(changes["name"]).strip():
+                self.roll_name = str(changes["name"]).strip()[:60]
+            if changes.get("film") in ("color", "bw", "slide"):
+                self.film = changes["film"]
+            if "filmBase" in changes:
+                self.film_base = changes["filmBase"]
+                self.base_source = changes.get("baseSource", "picked" if changes["filmBase"] else "measured")
+            if "settings" in changes:
+                s = changes["settings"]
+                if s.get("dpi") in getattr(self.scanner, "resolutions", [800, 1600, 3200]):
+                    self.settings["dpi"] = s["dpi"]
+                for k in ("autoExposure", "autofocus", "multiSample"):
+                    if k in s:
+                        self.settings[k] = bool(s[k])
+            if "extraWarmup" in changes:
+                self.extra_warmup = max(0, min(15, int(changes["extraWarmup"])))
+            self.touch()
+
+    def new_roll(self, name=None):
+        with self.lock:
+            if self.queue_running or self.preview_running:
+                return False
+            self.roll_name = (name or self._next_roll_name()).strip()[:60]
+            self.roll_folder = None
+            self.film_base, self.base_source = None, "measured"
+            self.strip_number = 1
+            self.frames = self._strip(1)
+            self.earlier = []
+            self.day = datetime.date.today().isoformat()
+            self.touch()
+        if self.holder_in:
+            self.commands.put("preview")
+        return True
+
+    def _next_roll_name(self):
+        digits = "".join(ch for ch in self.roll_name if ch.isdigit())
+        return f"Roll {int(digits) + 1:02d}" if digits else "Roll 01"
+
+    # Files
+
+    def folder(self):
+        """Where this roll's files go: <data>/<date> <roll>; fixed once the first scan is saved."""
+        if not self.roll_folder:
+            self.roll_folder = os.path.join(self.data_root, f"{self.day} {self.roll_name}")
+        return self.roll_folder
+
+    def stem(self, f):
+        return f"{self.roll_name.replace(' ', '')}_{f.name}"
+
+    def _work(self):
+        d = os.path.join(self.folder(), ".work")
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    def source_bytes(self, number):
+        """The iPad's copy to edit: width, height and little-endian 16-bit RGB."""
+        with self.lock:
+            f = self.frame(number)
+            src = f.source if f else None
+            if src is None and f and f.scanned:
+                path = os.path.join(self._work(), f"{f.number:03d}.npy")
+                if os.path.exists(path):
+                    src = f.source = np.load(path)
+        if src is None:
+            return None
+        h, w, _ = src.shape
+        return w, h, np.ascontiguousarray(src, dtype="<u2").tobytes()
+
+    def export(self, number, fmt, analysis, max_edge=None, quality=92):
+        """Renders one frame at full size: (filename, mime type, bytes)."""
+        with self.lock:
+            f = self.frame(number)
+            if not f or not f.scanned or not f.raw_path:
+                raise ScannerError("That frame isn't scanned.")
+            edit, rotation, film, stem, raw_path = dict(f.edit), f.rotation, self.film, self.stem(f), f.raw_path
+        if fmt == "raw":
+            with open(raw_path, "rb") as fh:
+                return f"{stem}_raw.tif", "image/tiff", fh.read()
+        img = imaging.rotate(imaging.read_tiff16(raw_path), rotation)
+        if max_edge:
+            img = imaging.downscale(img, int(max_edge))
+        P = imaging.params(analysis, edit, film)
+        if fmt == "tiff":
+            data = imaging.tiff16(imaging.render(img, P, bits=16))
+            name, mime = f"{stem}.tif", "image/tiff"
+        else:
+            data = imaging.jpeg(imaging.render(img, P, bits=8), quality)
+            name, mime = f"{stem}.jpg", "image/jpeg"
+        with self.lock:
+            f.phase = "exported"
+            self.touch()
+        return name, mime, data
+
+    # Saved between restarts
+
+    def _state_path(self):
+        return os.path.join(self.data_root, "state.json")
+
+    def _save_soon(self):
+        self._dirty = True
+
+    def save(self):
+        with self.lock:
+            if not getattr(self, "_dirty", False):
+                return
+            self._dirty = False
+
+            def fr(f):
+                return {"number": f.number, "position": f.position, "phase": f.phase, "skipped": f.skipped,
+                        "rotation": f.rotation, "edit": f.edit, "fullSize": f.full_size, "raw": f.raw_path,
+                        "exposure": f.exposure, "focus": f.focus}
+            data = {"day": self.day, "name": self.roll_name, "folder": self.roll_folder, "film": self.film,
+                    "filmBase": self.film_base, "baseSource": self.base_source, "settings": self.settings,
+                    "extraWarmup": self.extra_warmup, "strip": self.strip_number,
+                    "frames": [fr(f) for f in self.frames], "earlier": [fr(f) for f in self.earlier]}
+        os.makedirs(self.data_root, exist_ok=True)
+        tmp = self._state_path() + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, self._state_path())
+
+    def _load(self):
+        try:
+            with open(self._state_path()) as fh:
+                d = json.load(fh)
+        except (OSError, ValueError):
+            return
+        self.day, self.roll_name, self.roll_folder = d["day"], d["name"], d.get("folder")
+        self.film, self.film_base, self.base_source = d["film"], d.get("filmBase"), d.get("baseSource", "measured")
+        self.settings.update(d.get("settings", {}))
+        self.extra_warmup = d.get("extraWarmup", 2)
+        self.strip_number = d["strip"]
+
+        def fr(x):
+            f = Frame(x["number"], x["position"])
+            f.skipped, f.rotation, f.edit = x["skipped"], x["rotation"], {**DEFAULT_EDIT, **x["edit"]}
+            f.full_size, f.raw_path, f.exposure, f.focus = x["fullSize"], x["raw"], x["exposure"], x["focus"]
+            # Only finished scans survive a restart; the holder may have changed meanwhile.
+            if x["phase"] in ("scanned", "exported") and f.raw_path and os.path.exists(f.raw_path):
+                f.phase = x["phase"]
+                f.source_version = next(_versions)
+            return f
+        self.earlier = [f for f in map(fr, d["earlier"]) if f.scanned]
+        self.frames = [fr(x) for x in d["frames"]]
+
+    # The scanner thread
+
+    def run(self):
+        threading.Thread(target=self._saver, daemon=True).start()
+        while True:
+            try:
+                self._connect()
+                self._loop()
+            except ScannerError as e:
+                with self.lock:
+                    self.connection, self.connection_message = "failed", str(e)
+                    self.touch()
+                self._wait_for("retry")
+            except Exception as e:      # keep serving the iPad whatever the scanner does
+                with self.lock:
+                    self.connection, self.connection_message = "failed", f"{type(e).__name__}: {e}"
+                    self.touch()
+                self._wait_for("retry")
+            if self.scanner:
+                self.scanner.close()
+                self.scanner = None
+
+    def _saver(self):
+        while True:
+            time.sleep(2)
+            try:
+                self.save()
+            except OSError:
+                pass
+
+    def _wait_for(self, command):
+        while self.commands.get() != command:
+            pass
+
+    def _connect(self):
+        with self.lock:
+            self.connection, self.connection_message, self.holder_in = "searching", None, False
+            self.touch()
+        while True:
+            s = self.make_scanner()
+            if s:
+                break
+            time.sleep(2)
+        with self.lock:
+            self.scanner = s
+            self.connection = "opening"
+            self.touch()
+        s.open()
+        with self.lock:
+            self.connection = "warming"
+            self.warmup_until = time.time() + (0 if s.simulated else self.extra_warmup * 60)
+            self.touch()
+        while time.time() < self.warmup_until:
+            time.sleep(0.25)
+            with self.lock:
+                self.touch()        # the countdown
+        with self.lock:
+            self.connection = "ready"
+            self.touch()
+
+    def _loop(self):
+        while True:
+            if not self.holder_in:
+                if self.scanner.holder_present():
+                    with self.lock:
+                        self.holder_in = True
+                        self.touch()
+                    self._preview_all()
+                else:
+                    self._drain(timeout=1.5)
+                continue
+            cmd = self._next(timeout=None)
+            if cmd == "queue":
+                if self._run_queue() and not self._strip_has_more():
+                    self._eject()
+            elif cmd == "eject":
+                self._eject()
+            elif cmd == "preview":
+                self._preview_all()
+
+    def _next(self, timeout):
+        try:
+            return self.commands.get(timeout=timeout)
+        except queue.Empty:
+            return None
+
+    def _drain(self, timeout):
+        """While there is no holder: wait, and drop commands that need one."""
+        cmd = self._next(timeout)
+        if cmd == "retry":
+            raise ScannerError("Reconnecting")
+
+    def _strip_has_more(self):
+        with self.lock:
+            return any(not f.skipped and not f.scanned and f.phase != "scanning" for f in self.frames)
+
+    def _eject(self):
+        try:
+            self.scanner.eject()
+        except ScannerError as e:
+            with self.lock:
+                self.message = str(e)
+        with self.lock:
+            self.holder_in = False
+            if any(f.scanned for f in self.frames):
+                # The next strip: its frames continue the numbering.
+                for f in self.frames:
+                    if f.scanned:
+                        f.source = None         # read back from disk when asked
+                        self.earlier.append(f)
+                self.strip_number += 1
+                self.frames = self._strip(self.strip_number)
+            else:
+                for f in self.frames:
+                    f.reset()                   # nothing scanned: the same strip can go back in
+            self.touch()
+
+    def _preview_all(self):
+        with self.lock:
+            self.preview_running = True
+            self.touch()
+        try:
+            for f in self.frames:
+                with self.lock:
+                    if f.phase != "empty":
+                        continue
+                    f.phase, f.progress, self.active = "previewing", 0.0, f
+                    self.touch()
+                try:
+                    r = self.scanner.scan(f.position, self.settings, True, self._progress(f))
+                except NoHolder:
+                    with self.lock:
+                        f.phase = "empty"
+                        self.holder_in = False
+                        self.touch()
+                    return
+                with self.lock:
+                    f.source = r.image
+                    f.source_version = next(_versions)
+                    f.exposure = r.exposure
+                    if f.phase == "previewing":
+                        f.phase = "previewed"
+                    self.touch()
+        finally:
+            with self.lock:
+                self.preview_running, self.active = False, None
+                self.touch()
+
+    def _progress(self, f):
+        last = [0.0]
+
+        def report(p):
+            if p - last[0] >= 0.02 or p >= 1:
+                last[0] = p
+                with self.lock:
+                    f.progress = p
+                    self.touch()
+        return report
+
+    def _run_queue(self):
+        """Scans the queue; True when it ran out (not paused, no error)."""
+        with self.lock:
+            self.queue_running, self.pause_requested = True, False
+            self.touch()
+        try:
+            while True:
+                with self.lock:
+                    if self.pause_requested:
+                        return False
+                    f = next((x for x in self.frames if x.phase == "queued"), None)
+                    if not f:
+                        return True
+                    f.phase, f.progress, f.error, self.active = "scanning", 0.0, None, f
+                    settings = dict(self.settings)
+                    self.touch()
+                try:
+                    r = self.scanner.scan(f.position, settings, False, self._progress(f))
+                except Cancelled:
+                    with self.lock:
+                        f.phase = "queued"
+                    return False
+                except ScannerError as e:
+                    with self.lock:
+                        f.phase, f.error, self.message = "queued", str(e), str(e)
+                    return False
+                self._finish(f, r)
+        finally:
+            with self.lock:
+                self.queue_running, self.pause_requested, self.active = False, False, None
+                self.touch()
+
+    def _finish(self, f, r):
+        """Keeps the raw scan and makes the copy the iPad edits."""
+        img = r.image
+        with self.lock:
+            raw_dir = os.path.join(self.folder(), "Raw")
+            path = os.path.join(raw_dir, f"{self.stem(f)}_raw.tif")
+            work = self._work()
+        os.makedirs(raw_dir, exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(imaging.tiff16(img, linear=True))
+        proxy = imaging.downscale(img, EDIT_EDGE)
+        np.save(os.path.join(work, f"{f.number:03d}.npy"), proxy)
+        with self.lock:
+            f.raw_path = path
+            f.full_size = [img.shape[1], img.shape[0]]
+            f.exposure, f.focus = r.exposure, r.focus
+            f.source = proxy
+            f.source_version = next(_versions)
+            f.phase = "scanned"
+            self.touch()

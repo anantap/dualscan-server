@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Dual Scan">
+<meta name="theme-color" content="#121211">
+<title>Dual Scan</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+
+<!-- Connecting: plug in, lamp, calibration, holder -->
+<div id="connect" class="screen" hidden>
+  <div class="steps">
+    <div class="step" data-step="plug"><span class="num">1</span><div><div>Plug in the scanner and turn it on</div><div class="dim" id="plugDetail">Looking for a Dimage Scan Dual IV on USB</div></div></div>
+    <div class="step" data-step="warm"><span class="num">2</span><div><div>Warming up the lamp</div><div class="dim">Keep the film holder out for now</div></div><span class="big" id="warmClock"></span></div>
+    <div class="step" data-step="cal"><span class="num">3</span><div><div>Calibrate</div><div class="dim">Needs an empty scanner</div></div></div>
+    <div class="step" data-step="holder"><span class="num">4</span><div><div>Insert the film strip holder</div><div class="dim">Front door open to 35 mm, not all the way</div></div></div>
+  </div>
+  <div class="row center">
+    <button id="skipWarmup" class="chip" hidden>Skip the extra warm-up</button>
+    <button id="retry" class="chip primary" hidden>Try again</button>
+  </div>
+  <div class="dim center" id="connectMessage"></div>
+</div>
+
+<!-- Ready, no holder yet -->
+<div id="insert" class="screen" hidden>
+  <div class="insert">
+    <svg viewBox="0 0 64 64" width="72" height="72" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="6" y="14" width="52" height="36" rx="3"/><rect x="14" y="22" width="16" height="20" rx="1"/><rect x="34" y="22" width="16" height="20" rx="1"/><path d="M10 18v2M16 18v2M22 18v2M28 18v2M34 18v2M40 18v2M46 18v2M52 18v2M10 44v2M16 44v2M22 44v2M28 44v2M34 44v2M40 44v2M46 44v2M52 44v2"/></svg>
+    <div class="l">Insert the film strip holder</div>
+    <div class="dim">Open the front door only to the 35 mm position. Fully open is for APS, and then the scanner ignores the holder.</div>
+    <div class="dim">The strip is previewed as soon as the holder is in.</div>
+  </div>
+</div>
+
+<!-- Working -->
+<div id="work" hidden>
+  <header>
+    <div class="brand"><span class="dots"><i></i><i></i><i></i><i></i></span>Dual Scan</div>
+    <input id="rollName" class="field" spellcheck="false" autocomplete="off" aria-label="Roll name">
+    <div class="seg" id="film">
+      <button data-v="color">Colour</button><button data-v="bw">B&amp;W</button><button data-v="slide">Slide</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="status"><div id="statusName"></div><div class="dim" id="statusText"></div></div>
+    <button id="newRoll" class="chip">New roll</button>
+    <button id="shutDown" class="chip icon" title="Turn the stick off" hidden><svg viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 7a8 8 0 1 0 11.4 0"/></svg></button>
+  </header>
+
+  <main>
+    <section id="stage">
+      <div id="canvasWrap">
+        <canvas id="canvas"></canvas>
+        <div id="stageEmpty" class="dim"></div>
+        <div id="stageLabel" class="pixel"></div>
+        <div id="pickHint" hidden></div>
+      </div>
+      <div id="tools">
+        <button class="chip icon" id="rotate" title="Rotate left"><svg viewBox="0 0 24 24"><path d="M4 9a8 8 0 1 1 1.5 7.5" /><path d="M4 4v5h5"/></svg></button>
+        <button class="chip" id="negative">Negative</button>
+        <div class="spacer"></div>
+        <div id="pill" hidden><span id="pillText"></span><span class="bar"><i id="pillBar"></i></span><button class="chip small" id="pillButton"></button></div>
+        <div class="dim pixel" id="detail"></div>
+      </div>
+    </section>
+
+    <aside id="side">
+      <div class="card">
+        <div class="cardkey">Scan</div>
+        <div class="seg" id="dpi"></div>
+        <label class="toggle"><span>Auto exposure</span><input type="checkbox" id="ae"><i></i></label>
+        <label class="toggle"><span>Autofocus<br><span class="dim">A few seconds per frame</span></span><input type="checkbox" id="af"><i></i></label>
+        <label class="toggle"><span>Multi-sample<br><span class="dim">Less noise, about 3× slower</span></span><input type="checkbox" id="ms"><i></i></label>
+        <div class="row">
+          <button class="chip wide" id="queueToggle">Add to queue</button>
+          <button class="chip" id="skipToggle">Skip</button>
+        </div>
+        <button class="chip primary wide tall" id="startQueue">Scan</button>
+      </div>
+
+      <div class="card">
+        <div class="row"><div class="cardkey">Edit</div><div class="spacer"></div><span class="dim" id="editTarget"></span></div>
+        <div id="sliders"></div>
+        <div class="row">
+          <button class="chip" id="pickBase">Pick film base</button>
+          <button class="chip" id="pickGrey">Pick grey</button>
+        </div>
+        <div class="row">
+          <button class="chip" id="resetEdit">Reset</button>
+          <button class="chip" id="copyAll">Copy to all</button>
+          <button class="chip" id="resetBase" hidden>Measured base</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="cardkey">Export</div>
+        <div class="row wrapline" id="formats">
+          <label class="check"><input type="checkbox" value="jpeg" checked><span>JPEG</span></label>
+          <label class="check"><input type="checkbox" value="tiff"><span>16-bit TIFF</span></label>
+          <label class="check"><input type="checkbox" value="raw"><span>Raw scan</span></label>
+        </div>
+        <div class="seg small" id="size">
+          <button data-v="0">Full size</button><button data-v="3000">3000 px</button><button data-v="2000">2000 px</button>
+        </div>
+        <button class="chip primary wide tall" id="export">Export</button>
+        <button class="chip wide" id="exportRoll">Export whole roll</button>
+      </div>
+    </aside>
+  </main>
+
+  <footer>
+    <button class="chip" id="selectMode">Select</button>
+    <div id="strip"></div>
+    <button class="chip icon" id="eject" title="Eject the film holder"><svg viewBox="0 0 24 24"><path d="M5 14h14L12 5z"/><path d="M5 19h14"/></svg></button>
+  </footer>
+</div>
+
+<div id="share" class="sheet" hidden>
+  <div class="card">
+    <div class="l" id="shareTitle"></div>
+    <div class="dim" id="shareText"></div>
+    <div id="shareLinks"></div>
+    <div class="row">
+      <button class="chip" id="shareClose">Close</button>
+      <div class="spacer"></div>
+      <button class="chip primary" id="shareGo">Save or share…</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+</body>
+</html>

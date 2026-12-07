@@ -1,0 +1,98 @@
+#!/bin/bash
+# Installs (or updates) Dual Scan on a Debian computer next to the scanner, such as an
+# Intel Compute Stick. Run as root on a fresh Debian 13 install with network:
+#
+#   curl -fsSL https://raw.githubusercontent.com/anantap/dualscan-server/main/install.sh | sudo bash
+#
+# Running it again updates everything. Afterwards, open http://dualscan.local on the iPad.
+set -euo pipefail
+
+REPO=https://github.com/anantap/dualscan-server.git
+SRC=/opt/dualscan/src
+SANE=/opt/dualscan/sane
+DATA=/var/lib/dualscan
+HOST=dualscan
+
+[ "$(id -u)" = 0 ] || { echo "Run this as root (sudo)."; exit 1; }
+say() { printf '\n\033[1;33m▸ %s\033[0m\n' "$*"; }
+
+say "Installing what it needs"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -q
+apt-get install -y -q --no-install-recommends \
+  git ca-certificates curl build-essential autoconf autoconf-archive automake libtool pkg-config \
+  gettext autopoint libusb-1.0-0-dev python3 python3-numpy python3-pil avahi-daemon sudo
+
+say "Getting Dual Scan"
+if [ -d "$SRC/.git" ]; then
+  git -C "$SRC" fetch -q origin main
+  git -C "$SRC" reset -q --hard origin/main
+else
+  mkdir -p "$(dirname "$SRC")"
+  git clone -q "$REPO" "$SRC"
+fi
+
+say "Building the scanner driver (the first time takes 10 to 20 minutes on a Compute Stick)"
+"$SRC/scripts/build-sane.sh" "$SANE"
+
+say "Setting up the service"
+id dualscan >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin dualscan
+mkdir -p "$DATA"
+chown dualscan:dualscan "$DATA"
+
+# The scanner on USB belongs to the dualscan user.
+cat > /etc/udev/rules.d/60-dualscan.rules <<'EOF'
+# Konica Minolta Dimage Scan Dual IV
+SUBSYSTEM=="usb", ATTRS{idVendor}=="132b", ATTRS{idProduct}=="000a", MODE="0660", GROUP="dualscan"
+EOF
+udevadm control --reload-rules
+udevadm trigger --subsystem-match=usb || true
+
+# The iPad's "Shut down" button.
+cat > /etc/sudoers.d/dualscan <<'EOF'
+dualscan ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff
+EOF
+chmod 440 /etc/sudoers.d/dualscan
+
+cat > /etc/systemd/system/dualscan.service <<EOF
+[Unit]
+Description=Dual Scan
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dualscan
+Group=dualscan
+WorkingDirectory=$SRC/server
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m dualscan --port 80 --data $DATA --sane $SANE --web $SRC/web --allow-shutdown
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# http://dualscan.local on the home network.
+if [ "$(hostname)" != "$HOST" ]; then
+  hostnamectl set-hostname "$HOST"
+  sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$HOST/" /etc/hosts
+  grep -q "^127\.0\.1\.1" /etc/hosts || printf '127.0.1.1\t%s\n' "$HOST" >> /etc/hosts
+  systemctl restart avahi-daemon
+fi
+
+# Wi-Fi power saving makes the iPad wait; turn it off where NetworkManager runs it.
+if [ -d /etc/NetworkManager/conf.d ]; then
+  printf '[connection]\nwifi.powersave = 2\n' > /etc/NetworkManager/conf.d/dualscan-wifi.conf
+  systemctl reload NetworkManager 2>/dev/null || true
+fi
+
+systemctl daemon-reload
+systemctl enable -q dualscan
+systemctl restart dualscan
+
+IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+say "Done"
+echo "Open http://$HOST.local on the iPad (or http://$IP)."
+echo "Then in Safari: Share › Add to Home Screen."
