@@ -99,6 +99,7 @@ class Controller:
         self.frames = self._strip(1)
         self.earlier = []                     # scanned frames of earlier strips
         self._load()
+        self._clean_old_rolls()
 
     # State
 
@@ -244,6 +245,7 @@ class Controller:
         with self.lock:
             if self.queue_running or self.preview_running:
                 return False
+            old = self.roll_folder
             self.roll_name = (name or self._next_roll_name()).strip()[:60]
             self.roll_folder = None
             self.film_base, self.base_source = None, "measured"
@@ -252,9 +254,31 @@ class Controller:
             self.earlier = []
             self.day = datetime.date.today().isoformat()
             self.touch()
+        # The stick only holds a roll while you work on it: the old one goes now.
+        if old:
+            threading.Thread(target=self._remove_roll, args=(old,), daemon=True).start()
         if self.holder_in:
             self.commands.put("preview")
         return True
+
+    def _is_roll_folder(self, path):
+        return os.path.isdir(os.path.join(path, "Raw")) or os.path.isdir(os.path.join(path, ".work"))
+
+    def _remove_roll(self, path):
+        if os.path.dirname(os.path.abspath(path)) == os.path.abspath(self.data_root) and self._is_roll_folder(path):
+            shutil.rmtree(path, ignore_errors=True)
+
+    def _clean_old_rolls(self):
+        """At start: delete rolls left behind (a crash, a pulled plug), keep only the current one."""
+        keep = os.path.abspath(self.roll_folder) if self.roll_folder else None
+        try:
+            names = os.listdir(self.data_root)
+        except OSError:
+            return
+        for n in names:
+            path = os.path.abspath(os.path.join(self.data_root, n))
+            if path != keep and self._is_roll_folder(path):
+                shutil.rmtree(path, ignore_errors=True)
 
     def _next_roll_name(self):
         digits = "".join(ch for ch in self.roll_name if ch.isdigit())

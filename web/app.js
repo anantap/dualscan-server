@@ -494,7 +494,12 @@ function bind() {
   $('rollName').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
   $('film').onclick = e => { const v = e.target.dataset.v; if (v) { S.roll.film = v; post('/api/roll', { film: v }); renderAll(); update(); } };
   $('newRoll').onclick = () => {
-    if (allFrames().some(isScanned) && !confirm('Start a new roll? The scans of this roll stay on the stick.')) return;
+    const scanned = allFrames().filter(isScanned);
+    if (scanned.length) {
+      const open = scanned.filter(f => f.phase !== 'exported').length;
+      const warn = open ? `\n\n${open} ${open === 1 ? 'scan has' : 'scans have'} not been exported yet and will be lost.` : '';
+      if (!confirm(`Start a new roll? The scans of this roll are deleted from the stick.${warn}`)) return;
+    }
     post('/api/roll/new').then(() => { cache.clear(); local.clear(); selected = null; selection.clear(); });
   };
   $('dpi').onclick = e => { const v = e.target.dataset.v; if (v) post('/api/roll', { settings: { dpi: +v } }); };

@@ -5,7 +5,7 @@ the scanner (an Intel Compute Stick works) runs the scanner; the iPad shows the 
 over Wi-Fi.
 
 It works like Dual Scan for the Mac: the strip is previewed as soon as the holder is in,
-you pick frames for the scan queue, the raw 16-bit scans stay on the stick, and you make
+you pick frames for the scan queue, the raw 16-bit scans wait on the stick while you work on the roll, and you make
 a base edit (negative to positive, exposure, contrast, colour) live on the iPad.
 Exports (JPEG, 16-bit TIFF or the raw scan) are rendered at full size on the stick and
 land in the iPad's share sheet: Save to Photos, Save to Files, AirDrop.
@@ -39,7 +39,9 @@ Turn the stick off with the power button in the page's top bar, not by pulling t
 - `web/` is the page. `converter.js` is the same negative conversion as the Mac app
   (and `imaging.py`); the iPad edits on a copy of about 2000 pixels and the stick renders
   the full-size export with the same numbers.
-- Rolls are kept in `/var/lib/dualscan/<date> <roll>/Raw/`.
+- The stick only holds the roll you are working on, in `/var/lib/dualscan/<date> <roll>/`.
+  Tapping New roll deletes the previous roll's files, so export what you want to keep first
+  (until then you can export again). A roll left behind by a crash is cleared at start-up.
 
 ## Trying it without the scanner
 
