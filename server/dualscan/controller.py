@@ -132,6 +132,7 @@ class Controller:
                 "message": self.message,
                 "diskFree": self._disk_free(),
                 "canShutDown": self.can_shut_down,
+                "network": self.network.to_json() if self.network else None,
                 "update": self.updater.to_json() if self.updater else None,
                 "roll": {"name": self.roll_name, "film": self.film, "filmBase": self.film_base,
                          "baseSource": self.base_source, "settings": self.settings, "strip": self.strip_number},
@@ -147,6 +148,8 @@ class Controller:
 
     can_shut_down = False
     updater = None
+    network = None
+    requests = 0                # being answered now, downloads and open pages included
 
     def shut_down(self):
         """Turns the stick off cleanly (systemd, allowed for this user by install.sh)."""

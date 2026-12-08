@@ -2,7 +2,7 @@
 # Installs (or updates) Dual Scan on a Debian computer next to the scanner, such as an
 # Intel Compute Stick. Run as root on a fresh Debian 13 install with network:
 #
-#   curl -fsSL https://raw.githubusercontent.com/anantap/dualscan-server/main/install.sh | sudo bash
+#   wget -qO- https://raw.githubusercontent.com/anantap/dualscan-server/main/install.sh | sudo bash
 #
 # Running it again updates everything. Afterwards, open http://dualscan.local on the iPad.
 set -euo pipefail
@@ -16,12 +16,27 @@ HOST=dualscan
 [ "$(id -u)" = 0 ] || { echo "Run this as root (sudo)."; exit 1; }
 say() { printf '\n\033[1;33m▸ %s\033[0m\n' "$*"; }
 
+# The password of the stick's own network, asked first so the rest can run by itself.
+DIRECT_PASSWORD=
+if ! nmcli -g connection.id connection show dualscan-direct >/dev/null 2>&1; then
+  if { : </dev/tty; } 2>/dev/null; then
+    while true; do
+      printf '\nThe stick can make its own Wi-Fi, "Dual Scan", to connect your iPad directly.\nChoose a password for it (8 characters or more), or press Enter and one is made up: ' >/dev/tty
+      IFS= read -r DIRECT_PASSWORD </dev/tty
+      [ -z "$DIRECT_PASSWORD" ] || { [ ${#DIRECT_PASSWORD} -ge 8 ] && [ ${#DIRECT_PASSWORD} -le 63 ]; } && break
+    done
+  fi
+  # The page shows it too, under Connection.
+  [ -n "$DIRECT_PASSWORD" ] || DIRECT_PASSWORD="film-$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')-scan"
+fi
+
 say "Installing what it needs"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q --no-install-recommends \
   git ca-certificates curl build-essential autoconf autoconf-archive automake libtool pkg-config \
-  gettext autopoint libusb-1.0-0-dev python3 python3-numpy python3-pil avahi-daemon sudo
+  gettext autopoint libusb-1.0-0-dev python3 python3-numpy python3-pil avahi-daemon sudo \
+  network-manager wpasupplicant dnsmasq-base nftables polkitd
 
 say "Getting Dual Scan"
 if [ -d "$SRC/.git" ]; then
@@ -48,6 +63,9 @@ EOF
 udevadm control --reload-rules
 udevadm trigger --subsystem-match=usb || true
 
+# Wi-Fi or Direct: the stick's own network, and the page may switch between them.
+[ -z "$DIRECT_PASSWORD" ] || "$SRC/scripts/direct-network.sh" "$DIRECT_PASSWORD"
+
 # The iPad's "Shut down" button.
 cat > /etc/sudoers.d/dualscan <<'EOF'
 dualscan ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff
@@ -70,15 +88,14 @@ EOF
 cat > /etc/systemd/system/dualscan.service <<EOF
 [Unit]
 Description=Dual Scan
-After=network-online.target
-Wants=network-online.target
+After=NetworkManager.service
 
 [Service]
 User=dualscan
 Group=dualscan
 WorkingDirectory=$SRC/server
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/usr/bin/python3 -m dualscan --port 80 --data $DATA --sane $SANE --web $SRC/web --allow-shutdown --version-file /opt/dualscan/version
+ExecStart=/usr/bin/python3 -m dualscan --port 80 --data $DATA --sane $SANE --web $SRC/web --allow-shutdown --network --version-file /opt/dualscan/version
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=always
 RestartSec=3
@@ -107,5 +124,12 @@ systemctl restart dualscan
 
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 say "Done"
+[ -z "$DIRECT_PASSWORD" ] || echo "The stick's own Wi-Fi is \"Dual Scan\", password: $DIRECT_PASSWORD"
 echo "Open http://$HOST.local on the iPad (or http://$IP)."
 echo "Then in Safari: Share › Add to Home Screen."
+
+# Last, and on its own: this cuts the Wi-Fi for a moment, and with it an SSH session.
+if grep -qE '^[[:space:]]*(wpa-ssid|wireless-essid)' /etc/network/interfaces 2>/dev/null; then
+  echo "The Wi-Fi restarts in a few seconds, which can end this connection. That's fine."
+  systemd-run -q --collect --on-active=5 --timer-property=AccuracySec=1s "$SRC/scripts/use-networkmanager.sh"
+fi

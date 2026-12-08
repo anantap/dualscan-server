@@ -33,11 +33,20 @@ async function post(path, body = {}) {
   return r.ok ? r.json().catch(() => ({})) : Promise.reject(new Error((await r.json().catch(() => ({}))).error || r.statusText));
 }
 
+let events, heard = 0;
 function connect() {
-  const es = new EventSource('/api/events');
-  es.onmessage = e => onState(JSON.parse(e.data));
-  es.onerror = () => { $('statusText').textContent = 'Reconnecting to the stick…'; };
+  events?.close();
+  heard = Date.now();
+  events = new EventSource('/api/events');
+  events.onmessage = e => { heard = Date.now(); onState(JSON.parse(e.data)); };
+  events.addEventListener('ping', () => { heard = Date.now(); });
+  events.onerror = () => { $('statusText').textContent = 'Reconnecting to the stick…'; };
 }
+// Safari can give up after the iPad slept or changed networks. The stick says something every 15 seconds.
+setInterval(() => {
+  const quiet = Date.now() - heard;
+  if (quiet > 25000 || (quiet > 4000 && events?.readyState !== EventSource.OPEN)) connect();
+}, 2000);
 
 const fetching = new Set();
 async function loadSource(f) {
@@ -52,6 +61,7 @@ async function loadSource(f) {
     cache.set(f.number, c);
     makeDisplay(f.number);
     renderAll();
+  } catch {                             // offline for a moment: the next state asks again
   } finally {
     fetching.delete(f.number);
     // A newer version may have arrived meanwhile.
@@ -178,6 +188,109 @@ function update() {
   if (screen === 'work') updateWork();
   if (S.message) toast(S.message, () => post('/api/message/dismiss'));
   updateUpdate(screen);
+  updateNetwork();
+}
+
+// ---------------------------------------------------------------- Wi-Fi or Direct
+
+let net = { view: 'home' };         // home, direct, wifi, join (ssid), other, moving (to)
+const netActive = () => S.network?.active === 'direct' ? 'direct' : 'wifi';
+
+function updateNetwork() {
+  const n = S.network;
+  for (const b of document.querySelectorAll('.netOpen')) b.hidden = !n;
+  if (!n) { $('network').hidden = true; return; }
+  if (net.view === 'moving' && !n.switching) net = { view: 'home' };      // it's back, joined or not
+  if (!$('network').hidden) drawNetwork();
+}
+
+function showNet(view, more = {}) {
+  net = { view, ...more };
+  $('netName').value = $('netPassword').value = '';
+  drawNetwork();
+  if (view === 'join') $('netPassword').focus();
+  if (view === 'other') $('netName').focus();
+}
+
+function drawNetwork() {
+  const n = S.network, v = net.view, text = $('netText');
+  const form = v === 'join' || v === 'other';
+  setSeg($('netMode'), v === 'direct' || v === 'wifi' ? v : netActive());
+  $('netMode').hidden = form || v === 'moving';
+  $('netForm').hidden = !form;
+  $('netName').hidden = v !== 'other';
+  $('netList').hidden = v !== 'home';
+  $('netBack').hidden = v === 'home' || v === 'moving';
+  $('netGo').hidden = v === 'home' || v === 'moving';
+  $('netGo').textContent = { direct: 'Switch to Direct', wifi: 'Switch to Wi-Fi', join: 'Join', other: 'Save' }[v] || '';
+  $('netError').textContent = net.error || (v === 'home' && n.error) || '';
+  $('netError').hidden = !$('netError').textContent;
+  // `*` around a word makes it bold; everything goes in as text.
+  const say = s => text.replaceChildren(...s.split('*').map((t, i) => { const e = document.createElement(i % 2 ? 'b' : 'span'); e.textContent = t; return e; }));
+  const bold = s => s.replaceAll('*', '∗');
+  const own = `*${bold(n.direct.ssid)}* (password *${bold(n.direct.password)}*)`;
+  const there = net.to === 'direct' ? own : net.to ? `*${bold(net.to)}*` : "the stick's Wi-Fi";
+  if (v === 'moving') say(`Switching. Now open Settings › Wi-Fi on this iPad and join ${there}. This page comes back by itself. If it doesn't within a minute, join ${net.to === 'direct' ? 'your Wi-Fi' : own} again.`);
+  else if (v === 'direct') say(`The stick makes its own Wi-Fi, ${own}. After you switch, join it on this iPad. It has no internet. A download that's running stops.`);
+  else if (v === 'wifi') say('The stick joins a Wi-Fi it knows. After you switch, join the same one on this iPad.');
+  else if (v === 'join') say(`The password of *${bold(net.ssid)}*. The stick leaves the network it's on.`);
+  else if (v === 'other') say("Save a Wi-Fi for later, like your home's. The stick joins it when it's in range.");
+  else if (n.active === 'direct') say(n.mode === 'direct' ? "Direct: this iPad is connected straight to the stick." : "The stick found no Wi-Fi it knows, so it made its own.");
+  else say(n.name ? `The stick is on *${bold(n.name)}*.` : 'The stick is not on a Wi-Fi.');
+  if (v === 'home') drawNetworkList(n);
+}
+
+function drawNetworkList(n) {
+  const key = JSON.stringify([n.networks, n.saved, n.name]);
+  if ($('netList').dataset.key === key) return;
+  $('netList').dataset.key = key;
+  const row = (name, note, click) => {
+    const b = document.createElement('button'), a = document.createElement('span'), d = document.createElement('span');
+    a.textContent = name; d.textContent = note; d.className = 'dim';
+    b.append(a, d);
+    b.onclick = click;
+    return b;
+  };
+  const near = n.networks.filter(w => w.ssid !== n.name);
+  const away = n.saved.filter(s => s !== n.name && !near.some(w => w.ssid === s));
+  $('netList').replaceChildren(
+    ...near.map(w => row(w.ssid, w.known ? 'Saved' : w.secure ? '' : 'No password', () => w.secure || w.known ? showNet('join', { ssid: w.ssid, known: w.known }) : moveNetwork('join', w.ssid))),
+    ...away.map(s => row(s, 'Saved, not in range', () => {})),
+    row('Save another Wi-Fi…', '', () => showNet('other')));
+  for (const b of $('netList').children) if (b.lastChild.textContent.includes('not in range')) b.disabled = true;
+}
+
+async function askNetwork(action, ssid, password) {
+  try { await post('/api/network', { action, ssid, password }); return true; }
+  catch (e) { net.error = e.message; drawNetwork(); return false; }
+}
+async function moveNetwork(action, ssid, password) {
+  if (await askNetwork(action, ssid, password)) { S.network.switching = true; showNet('moving', { to: action === 'direct' ? 'direct' : ssid }); }
+}
+
+async function networkGo() {
+  const name = $('netName').value.trim(), password = $('netPassword').value;
+  net.error = null;
+  if (net.view === 'direct' || net.view === 'wifi') return moveNetwork(net.view);
+  if (net.view === 'join') {
+    if (!password && !net.known) { net.error = 'Type the password.'; return drawNetwork(); }
+    return moveNetwork('join', net.ssid, password);
+  }
+  if (net.view === 'other' && await askNetwork('save', name, password)) { showNet('home'); toast(`${name} is saved.`); }
+}
+
+function bindNetwork() {
+  for (const b of document.querySelectorAll('.netOpen')) b.onclick = () => {
+    $('network').hidden = false;
+    showNet('home');
+    if (netActive() === 'wifi') post('/api/network', { action: 'scan' }).catch(() => {});
+  };
+  $('netClose').onclick = () => { $('network').hidden = true; };
+  $('netBack').onclick = () => showNet('home');
+  $('netGo').onclick = networkGo;
+  $('netForm').onsubmit = e => e.preventDefault();
+  $('netForm').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); networkGo(); } };
+  $('netMode').onclick = e => { const v = e.target.dataset.v; if (v) showNet(v === netActive() ? 'home' : v); };
 }
 
 // ---------------------------------------------------------------- updates over the air
@@ -527,6 +640,7 @@ function select(n) {
 
 function bind() {
   buildSliders();
+  bindNetwork();
   $('skipWarmup').onclick = () => post('/api/warmup/skip');
   $('retry').onclick = () => post('/api/retry');
   $('reconnect').onclick = () => post(S.scanner.connection === 'failed' ? '/api/retry' : '/api/warmup/skip');

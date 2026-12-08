@@ -4,10 +4,12 @@ import threading
 import mimetypes
 import os
 import re
+import socket
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .exports import disposition
+from .network import NetworkError
 from .scanner import ScannerError
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -48,6 +50,23 @@ def serve(controller, web_root, host, port):
             except ValueError:
                 return {}
 
+        def handle_one_request(self):
+            self.counted = False
+            try:
+                super().handle_one_request()
+            finally:
+                if self.counted:
+                    with controller.lock:
+                        controller.requests -= 1
+
+        def parse_request(self):
+            ok = super().parse_request()
+            if ok:
+                self.counted = True
+                with controller.lock:
+                    controller.requests += 1
+            return ok
+
         # Routes
 
         def do_GET(self):
@@ -86,6 +105,8 @@ def serve(controller, web_root, host, port):
                 except (ScannerError, KeyError) as err:
                     return self._json({"error": str(err)}, 400)
                 return self._json(e.to_json())
+            if path == "/api/network":
+                return self._network(b)
             actions = {
                 "/api/queue": lambda: c.queue_frames(b.get("frames", []), b.get("on", True)),
                 "/api/skip": lambda: c.skip(b.get("frames", []), b.get("skipped", True)),
@@ -106,6 +127,22 @@ def serve(controller, web_root, host, port):
                 return self._json({"error": "not found"}, 404)
             result = actions[path]()
             return self._json({"ok": result is not False})
+
+        def _network(self, b):
+            # Only our own page may do this, not some other site the iPad has open.
+            origin = self.headers.get("Origin")
+            if origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"):
+                return self._json({"error": "Open the page on the stick itself to do this."}, 403)
+            action = b.get("action")
+            try:
+                if not controller.network:
+                    raise NetworkError("The stick can't change its network.")
+                if action in ("direct", "wifi", "join") and (controller.queue_running or controller.preview_running):
+                    raise NetworkError("Wait until the scanner is done.")
+                controller.network.ask(action, str(b.get("ssid") or "").strip(), str(b.get("password") or ""))
+            except NetworkError as e:
+                return self._json({"error": str(e)}, 400)
+            return self._json({"ok": True})
 
         def _dismiss(self):
             with controller.lock:
@@ -158,6 +195,8 @@ def serve(controller, web_root, host, port):
 
         def _events(self):
             """Server-sent events: the whole state whenever it changes."""
+            if hasattr(socket, "TCP_USER_TIMEOUT"):     # notice an iPad that left within a minute
+                self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, 30000)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-store")
@@ -174,7 +213,7 @@ def serve(controller, web_root, host, port):
                     if changed:
                         msg = b"data: " + json.dumps(controller.state()).encode() + b"\n\n"
                     else:
-                        msg = b": keep-alive\n\n"
+                        msg = b"event: ping\ndata:\n\n"
                     self.wfile.write(msg)
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
