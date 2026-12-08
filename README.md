@@ -8,7 +8,8 @@ It works like Dual Scan for the Mac: the strip is previewed as soon as the holde
 you pick frames for the scan queue, the raw 16-bit scans wait on the stick while you work on the roll, and you make
 a base edit (negative to positive, exposure, contrast, colour) live on the iPad.
 Exports (JPEG, 16-bit TIFF or the raw scan) are rendered at full size on the stick and
-land in the iPad's share sheet: Save to Photos, Save to Files, AirDrop.
+download to the Files app: one file as it is, several as one zip. To put a single photo in
+Photos, open it from the export window and touch and hold it.
 
 ## Setting up the stick
 
@@ -40,6 +41,7 @@ A stick installed before this feature needs `install.sh` run by hand once.
   - `sane.py` talks to the driver through ctypes,
   - `controller.py` owns the scanner (one thread) and the roll,
   - `imaging.py` writes TIFFs and renders exports,
+  - `exports.py` names the downloads and zips them while they download,
   - `web.py` serves the page, the API and a stream of state changes.
 - `web/` is the page. `converter.js` is the same negative conversion as the Mac app
   (and `imaging.py`); the iPad edits on a copy of about 2000 pixels and the stick renders
@@ -56,3 +58,5 @@ python3 -m dualscan --simulate --data /tmp/rolls
 ```
 
 and open http://localhost:8080. `--speed 0.2` makes the simulated scanner five times faster.
+
+The tests run the same way, without the scanner: `python3 -m unittest discover tests`.

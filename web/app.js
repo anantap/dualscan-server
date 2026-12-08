@@ -56,7 +56,7 @@ async function loadSource(f) {
     fetching.delete(f.number);
     // A newer version may have arrived meanwhile.
     const now = allFrames().find(x => x.number === f.number);
-    if (now && now.sourceVersion && cache.get(f.number)?.version !== now.sourceVersion) loadSource(now);
+    if (now && now.sourceVersion && now.sourceVersion !== f.sourceVersion) loadSource(now);
   }
 }
 
@@ -423,32 +423,23 @@ let exporting = false;
 async function exportFrames(list) {
   const formats = [...document.querySelectorAll('#formats input:checked')].map(i => i.value);
   if (!formats.length) return toast('Choose at least one format.');
+  // The conversion is shared by the roll, so it needs every scan to come out as it does on screen.
+  if (allFrames().some(f => isScanned(f) && cache.get(f.number)?.version !== f.sourceVersion)) {
+    return toast('The photos are still loading. Try again in a moment.');
+  }
   exporting = true;
   update();
-  const an = rollAnalysis();
-  const files = [];
-  const btn = list.length > 1 || formats.length > 1 ? $('exportRoll') : $('export');
   try {
-    let i = 0;
-    const total = list.length * formats.length;
+    // The stick renders with the edits it has; make sure the latest ones are there.
     for (const f of list) {
-      // The stick renders with the edit it has; make sure the latest one is there.
       clearTimeout(pendingPosts.get(f.number));
       const l = local.get(f.number);
       if (l) await post(`/api/frames/${f.number}/edit`, { edit: l.edit, rotation: l.rotation });
-      for (const format of formats) {
-        $('export').textContent = $('exportRoll').textContent = `Exporting ${++i} of ${total}…`;
-        const r = await fetch(`/api/frames/${f.number}/export`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ format, analysis: an, maxEdge: exportSize || null, quality: 92 }),
-        });
-        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
-        const name = r.headers.get('X-Filename');
-        const blob = await r.blob();
-        files.push(new File([blob], name, { type: blob.type }));
-      }
     }
-    showShare(files);
+    const e = await post('/api/exports', {
+      frames: list.map(f => f.number), formats, analysis: rollAnalysis(), maxEdge: exportSize || null,
+    });
+    showSave(e, list);
   } catch (e) {
     toast('Export failed: ' + e.message);
   } finally {
@@ -457,24 +448,43 @@ async function exportFrames(list) {
   }
 }
 
-let shareFiles = [];
-function showShare(files) {
-  shareFiles = files;
-  for (const a of document.querySelectorAll('#shareLinks a')) URL.revokeObjectURL(a.href);
-  $('shareTitle').textContent = files.length > 1 ? `${files.length} files ready` : 'Ready';
-  const mb = files.reduce((s, f) => s + f.size, 0) / 1e6;
-  const canShare = navigator.canShare && navigator.canShare({ files });
-  $('shareText').textContent = `${mb.toFixed(1)} MB. ` + (canShare ? 'Save to Photos or Files, or send them on.' : 'Download them below.');
-  $('shareGo').hidden = !canShare;
-  $('shareLinks').innerHTML = '';
-  for (const f of files) {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(f);
-    a.download = f.name;
-    a.textContent = `↓ ${f.name}`;
-    $('shareLinks').append(a);
+/** The export window: a plain link that Safari downloads to Files, and the photos to open one by one. */
+function showSave(e, list) {
+  $('saveTitle').textContent = list.length > 1 ? `${list.length} photos` : 'Photo ' + list[0].name;
+  $('saveGo').href = e.url;
+  $('saveGo').download = e.name;
+  $('saveGo').textContent = e.count > 1 ? 'Download zip' : 'Download';
+  $('saveText').textContent = e.count > 1 ? `${e.name}, ${e.count} files. Tap it in Files to unpack it.` : `${e.name} goes to Downloads in Files.`;
+  const an = rollAnalysis();
+  $('savePhotos').innerHTML = '';
+  for (const f of list) {
+    const b = document.createElement('button');
+    b.setAttribute('aria-label', `Open photo ${f.name}`);
+    const c = cache.get(f.number), canvas = document.createElement('canvas');
+    if (c?.thumb) drawInto(canvas, c.thumb, f, an, false);
+    b.append(canvas);
+    b.onclick = () => openPhoto(`/api/exports/${e.id}/photo/${f.number}`);
+    $('savePhotos').append(b);
   }
-  $('share').hidden = false;
+  $('save').hidden = false;
+}
+
+/** The full-size JPEG as a picture, so touch and hold offers Save to Photos. */
+function openPhoto(url) {
+  const img = $('photoImg');
+  $('photoText').textContent = 'Getting the photo ready…';
+  img.hidden = true;
+  img.onload = () => { img.hidden = false; $('photoText').textContent = 'Touch and hold the photo, then tap Save to Photos.'; };
+  img.onerror = () => { $('photoText').textContent = 'This photo could not be opened.'; };
+  img.src = url;
+  $('photo').hidden = false;
+}
+
+function closePhoto() {
+  const img = $('photoImg');
+  $('photo').hidden = true;
+  img.onload = img.onerror = null;
+  img.removeAttribute('src');
 }
 
 // ---------------------------------------------------------------- toast
@@ -601,11 +611,9 @@ function bind() {
   $('size').onclick = e => { const v = e.target.dataset.v; if (v != null) { exportSize = +v; update(); } };
   $('export').onclick = () => exportFrames(selectedFrames().filter(isScanned));
   $('exportRoll').onclick = () => exportFrames(allFrames().filter(isScanned));
-  $('shareClose').onclick = () => { $('share').hidden = true; };
-  $('shareGo').onclick = async () => {
-    try { await navigator.share({ files: shareFiles }); $('share').hidden = true; }
-    catch (e) { if (e.name !== 'AbortError') toast(e.message); }
-  };
+  $('saveClose').onclick = () => { $('save').hidden = true; };
+  $('saveGo').onclick = () => { $('saveText').textContent = 'The stick renders while it downloads, so this can take a while. A frame\'s fourth dot fills in once it has been sent.'; };
+  $('photoClose').onclick = closePhoto;
 }
 
 bind();

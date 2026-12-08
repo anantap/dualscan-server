@@ -125,17 +125,23 @@
   </footer>
 </div>
 
-<div id="share" class="sheet" hidden>
+<div id="save" class="sheet" hidden>
   <div class="card">
-    <div class="l" id="shareTitle"></div>
-    <div class="dim" id="shareText"></div>
-    <div id="shareLinks"></div>
+    <div class="l" id="saveTitle"></div>
+    <div id="savePhotos"></div>
+    <div class="dim">Tap a photo to save just that one to Photos.</div>
+    <div class="dim" id="saveText"></div>
     <div class="row">
-      <button class="chip" id="shareClose">Close</button>
+      <button class="chip" id="saveClose">Close</button>
       <div class="spacer"></div>
-      <button class="chip primary" id="shareGo">Save or share…</button>
+      <a class="chip primary" id="saveGo">Download</a>
     </div>
   </div>
+</div>
+
+<div id="photo" class="sheet" hidden>
+  <img id="photoImg" alt="The exported photo">
+  <div class="row"><span id="photoText"></span><button class="chip" id="photoClose">Close</button></div>
 </div>
 
 <div id="toast" hidden></div>
