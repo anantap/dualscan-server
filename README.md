@@ -18,13 +18,25 @@ Photos, open it from the export window and touch and hold it.
 2. Log in and run:
 
    ```
-   curl -fsSL https://raw.githubusercontent.com/anantap/dualscan-server/main/install.sh | sudo bash
+   wget -qO- https://raw.githubusercontent.com/anantap/dualscan-server/main/install.sh | sudo bash
    ```
 
    The first time builds the scanner driver, which takes 10 to 20 minutes on a Compute Stick.
    Running it again later updates everything.
 3. Plug in the scanner, turn it on, and open **http://dualscan.local** on the iPad.
    In Safari: Share › Add to Home Screen, and it opens like an app.
+
+### Wi-Fi or Direct
+
+The Connection button switches between the two:
+
+- **Wi-Fi**: the stick and the iPad are on the same network, such as your home's.
+- **Direct**: the stick makes its own network, "Dual Scan", and the iPad joins that. It works
+  anywhere, without internet. `install.sh` asks for its password, and the page shows it.
+
+The page is at http://dualscan.local either way (or http://10.42.0.1 on Direct). When the stick
+finds no Wi-Fi it knows for a minute, it goes to Direct by itself, and looks for Wi-Fi again every
+five minutes while nobody uses the page. Under Connection you can also save a Wi-Fi for later.
 
 Turn the stick off with the power button in the page's top bar, not by pulling the plug.
 
@@ -42,6 +54,7 @@ A stick installed before this feature needs `install.sh` run by hand once.
   - `controller.py` owns the scanner (one thread) and the roll,
   - `imaging.py` writes TIFFs and renders exports,
   - `exports.py` names the downloads and zips them while they download,
+  - `network.py` switches between Wi-Fi and Direct, through NetworkManager,
   - `web.py` serves the page, the API and a stream of state changes.
 - `web/` is the page. `converter.js` is the same negative conversion as the Mac app
   (and `imaging.py`); the iPad edits on a copy of about 2000 pixels and the stick renders

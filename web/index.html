@@ -28,6 +28,7 @@
   <div class="row center">
     <button id="skipWarmup" class="chip" hidden>Skip the extra warm-up</button>
     <button id="retry" class="chip primary" hidden>Try again</button>
+    <button class="chip netOpen" hidden>Connection</button>
   </div>
   <div class="dim center" id="connectMessage"></div>
 </div>
@@ -40,6 +41,7 @@
     <div class="dim">Open the front door only to the 35 mm position. Fully open is for APS, and then the scanner ignores the holder.</div>
     <div class="dim">The strip is previewed as soon as the holder is in.</div>
   </div>
+  <button class="chip netOpen" hidden>Connection</button>
 </div>
 
 <!-- Working -->
@@ -54,6 +56,7 @@
     <div class="status"><div id="statusName"></div><div class="dim" id="statusText"></div></div>
     <button id="reconnect" class="chip primary" hidden></button>
     <button id="updateChip" class="chip primary" hidden>Update</button>
+    <button class="chip icon netOpen" title="Connection" aria-label="Connection" hidden><svg viewBox="0 0 24 24"><path d="M3 9.5a13 13 0 0 1 18 0M6.5 13a8 8 0 0 1 11 0M10 16.5a3 3 0 0 1 4 0"/><path d="M12 19.5h.01"/></svg></button>
     <button id="newRoll" class="chip">New roll</button>
     <button id="shutDown" class="chip icon" title="Turn the stick off" hidden><svg viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 7a8 8 0 1 0 11.4 0"/></svg></button>
   </header>
@@ -143,6 +146,21 @@
 <div id="photo" class="sheet" hidden>
   <img id="photoImg" alt="The exported photo">
   <div class="row"><span id="photoText"></span><button class="chip" id="photoClose">Close</button></div>
+</div>
+
+<div id="network" class="sheet" hidden>
+  <div class="card">
+    <div class="row"><div class="l">Connection</div><div class="spacer"></div><button class="chip small" id="netClose">Close</button></div>
+    <div class="seg" id="netMode"><button data-v="wifi">Wi-Fi</button><button data-v="direct">Direct</button></div>
+    <div id="netText"></div>
+    <div id="netError" class="warn" role="alert" hidden></div>
+    <div id="netList"></div>
+    <form id="netForm" hidden>
+      <input id="netName" class="field" placeholder="Network name" aria-label="Network name" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <input id="netPassword" class="field" type="password" placeholder="Password" aria-label="Password" autocomplete="off" autocapitalize="off" spellcheck="false">
+    </form>
+    <div class="row"><button class="chip" id="netBack">Back</button><div class="spacer"></div><button class="chip primary" id="netGo"></button></div>
+  </div>
 </div>
 
 <div id="toast" hidden></div>
