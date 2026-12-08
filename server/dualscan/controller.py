@@ -10,6 +10,7 @@ import itertools
 import json
 import os
 import queue
+import secrets
 import shutil
 import subprocess
 import threading
@@ -18,6 +19,7 @@ import time
 import numpy as np
 
 from . import imaging
+from .exports import Export, safe_name
 from .scanner import Cancelled, NoHolder, ScannerError
 
 EDIT_EDGE = 2000          # long edge of the copy the iPad edits on
@@ -60,7 +62,7 @@ class Frame:
         return {
             "number": self.number, "name": self.name, "position": self.position, "phase": self.phase,
             "skipped": self.skipped, "progress": round(self.progress, 3), "rotation": self.rotation,
-            "edit": self.edit, "sourceVersion": self.source_version if self.source is not None else 0,
+            "edit": self.edit, "sourceVersion": self.source_version if self.scanned or self.source is not None else 0,
             "sourceKind": "scan" if self.scanned else ("preview" if self.source is not None else None),
             "fullSize": self.full_size, "exposure": self.exposure, "focus": self.focus, "error": self.error,
         }
@@ -98,6 +100,7 @@ class Controller:
         self.strip_number = 1
         self.frames = self._strip(1)
         self.earlier = []                     # scanned frames of earlier strips
+        self.exports = {}                     # id → Export, the last few
         self._load()
         self._clean_old_rolls()
 
@@ -291,11 +294,11 @@ class Controller:
     def folder(self):
         """Where this roll's files go: <data>/<date> <roll>; fixed once the first scan is saved."""
         if not self.roll_folder:
-            self.roll_folder = os.path.join(self.data_root, f"{self.day} {self.roll_name}")
+            self.roll_folder = os.path.join(self.data_root, f"{self.day} {safe_name(self.roll_name)}")
         return self.roll_folder
 
     def stem(self, f):
-        return f"{self.roll_name.replace(' ', '')}_{f.name}"
+        return f"{safe_name(self.roll_name).replace(' ', '')}_{f.name}"
 
     def _work(self):
         d = os.path.join(self.folder(), ".work")
@@ -310,36 +313,57 @@ class Controller:
             if src is None and f and f.scanned:
                 path = os.path.join(self._work(), f"{f.number:03d}.npy")
                 if os.path.exists(path):
-                    src = f.source = np.load(path)
+                    src = np.load(path)
         if src is None:
             return None
         h, w, _ = src.shape
         return w, h, np.ascontiguousarray(src, dtype="<u2").tobytes()
 
-    def export(self, number, fmt, analysis, max_edge=None, quality=92):
-        """Renders one frame at full size: (filename, mime type, bytes)."""
+    def prepare_export(self, numbers, formats, analysis, max_edge=None, quality=92):
+        """Remembers what to export, with the edits as they are now. Rendering waits for the download."""
         with self.lock:
-            f = self.frame(number)
-            if not f or not f.scanned or not f.raw_path:
-                raise ScannerError("That frame isn't scanned.")
-            edit, rotation, film, stem, raw_path = dict(f.edit), f.rotation, self.film, self.stem(f), f.raw_path
+            frames = [f for f in map(self.frame, numbers) if f and f.scanned and f.raw_path]
+            formats = [x for x in ("jpeg", "tiff", "raw") if x in formats]
+            if not frames or not formats:
+                raise ScannerError("There is nothing to export.")
+            files, photos = [], {}
+            for f in frames:
+                stem = self.stem(f)
+                look = (f.raw_path, f.rotation, imaging.params(analysis, dict(f.edit), self.film), max_edge, quality)
+                photos[f.number] = lambda look=look: self._render("jpeg", *look)
+                for fmt in formats:
+                    name, mime = {"jpeg": (f"{stem}.jpg", "image/jpeg"), "tiff": (f"{stem}.tif", "image/tiff"),
+                                  "raw": (f"{stem}_raw.tif", "image/tiff")}[fmt]
+                    files.append((name, mime, lambda fmt=fmt, look=look: self._render(fmt, *look)))
+            e = Export(secrets.token_urlsafe(9), safe_name(self.roll_name).replace(" ", ""), frames, files, photos)
+            self.exports[e.id] = e
+            for old in list(self.exports)[:-8]:
+                del self.exports[old]
+            return e
+
+    def _render(self, fmt, raw_path, rotation, P, max_edge, quality):
         if fmt == "raw":
             with open(raw_path, "rb") as fh:
-                return f"{stem}_raw.tif", "image/tiff", fh.read()
+                return fh.read()
         img = imaging.rotate(imaging.read_tiff16(raw_path), rotation)
         if max_edge:
             img = imaging.downscale(img, int(max_edge))
-        P = imaging.params(analysis, edit, film)
         if fmt == "tiff":
-            data = imaging.tiff16(imaging.render(img, P, bits=16))
-            name, mime = f"{stem}.tif", "image/tiff"
-        else:
-            data = imaging.jpeg(imaging.render(img, P, bits=8), quality)
-            name, mime = f"{stem}.jpg", "image/jpeg"
+            return imaging.tiff16(imaging.render(img, P, bits=16))
+        return imaging.jpeg(imaging.render(img, P, bits=8), quality)
+
+    def exported(self, e):
+        """The whole download reached the iPad."""
         with self.lock:
-            f.phase = "exported"
+            for f in e.frames:
+                if f.phase == "scanned":
+                    f.phase = "exported"
             self.touch()
-        return name, mime, data
+
+    def export_failed(self, error):
+        with self.lock:
+            self.message = f"The download stopped: {error}"
+            self.touch()
 
     # Saved between restarts
 

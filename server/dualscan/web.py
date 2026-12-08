@@ -7,6 +7,7 @@ import re
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from .exports import disposition
 from .scanner import ScannerError
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -64,6 +65,9 @@ def serve(controller, web_root, host, port):
                 return self._send(200, data, "application/octet-stream",
                                   {"X-Width": str(w), "X-Height": str(h),
                                    "Access-Control-Expose-Headers": "X-Width, X-Height"})
+            m = re.fullmatch(r"/api/exports/([\w-]+)/(?:photo/(\d+)|[^/]+)", path)
+            if m:
+                return self._download(m.group(1), m.group(2))
             return self._static(path)
 
         do_HEAD = do_GET
@@ -72,20 +76,16 @@ def serve(controller, web_root, host, port):
             path = urllib.parse.urlparse(self.path).path
             b = self._body()
             c = controller
-            m = re.fullmatch(r"/api/frames/(\d+)/(edit|export)", path)
+            m = re.fullmatch(r"/api/frames/(\d+)/edit", path)
             if m:
-                n = int(m.group(1))
-                if m.group(2) == "edit":
-                    ok = c.set_edit(n, b.get("edit", {}), b.get("rotation"))
-                    return self._json({"ok": ok}, 200 if ok else 404)
+                ok = c.set_edit(int(m.group(1)), b.get("edit", {}), b.get("rotation"))
+                return self._json({"ok": ok}, 200 if ok else 404)
+            if path == "/api/exports":
                 try:
-                    name, mime, data = c.export(n, b.get("format", "jpeg"), b["analysis"],
-                                                b.get("maxEdge"), b.get("quality", 92))
-                except (ScannerError, KeyError, OSError) as e:
-                    return self._json({"error": str(e)}, 400)
-                return self._send(200, data, mime, {
-                    "Content-Disposition": f'attachment; filename="{name}"',
-                    "X-Filename": name, "Access-Control-Expose-Headers": "X-Filename"})
+                    e = c.prepare_export(b["frames"], b["formats"], b["analysis"], b.get("maxEdge"))
+                except (ScannerError, KeyError) as err:
+                    return self._json({"error": str(err)}, 400)
+                return self._json(e.to_json())
             actions = {
                 "/api/queue": lambda: c.queue_frames(b.get("frames", []), b.get("on", True)),
                 "/api/skip": lambda: c.skip(b.get("frames", []), b.get("skipped", True)),
@@ -111,6 +111,50 @@ def serve(controller, web_root, host, port):
             with controller.lock:
                 controller.message = None
                 controller.touch()
+
+        def _download(self, id, photo):
+            """An export, rendered while it downloads; or one of its photos, to look at."""
+            e = controller.exports.get(id)
+            if not e or (photo and int(photo) not in e.photos):
+                return self._send(404, b"This download has expired. Go back and export again.", "text/plain")
+            zipped = len(e.files) > 1 and not photo
+            if self.command == "HEAD":
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg" if photo else e.mime)
+                self.send_header("Content-Disposition", "inline" if photo else disposition(e.name))
+                self.end_headers()
+                return
+            try:
+                if photo:
+                    return self._send(200, e.photo(int(photo)), "image/jpeg")
+                if not zipped:
+                    self._send(200, e.single(), e.mime, {"Content-Disposition": disposition(e.name)})
+                else:
+                    self._send_chunks(e)
+            except (ConnectionError, TimeoutError):
+                self.close_connection = True        # cancelled on the iPad
+                return
+            except Exception as err:                # cut off, so Safari doesn't keep half a zip
+                self.close_connection = True
+                controller.export_failed(err)
+                if not zipped:
+                    self._send(500, b"The export failed.", "text/plain")
+                return
+            controller.exported(e)
+
+        def _send_chunks(self, e):
+            """A zip has no known length up front, so it goes in chunks."""
+            self.send_response(200)
+            self.send_header("Content-Type", e.mime)
+            self.send_header("Content-Disposition", disposition(e.name))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for data in e.zip_chunks():
+                self.wfile.write(b"%x\r\n" % len(data))
+                self.wfile.write(data)
+                self.wfile.write(b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
 
         def _events(self):
             """Server-sent events: the whole state whenever it changes."""
