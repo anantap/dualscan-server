@@ -14,16 +14,15 @@ jobs:
       - run: apt-get update -q && apt-get install -y -q --no-install-recommends git ca-certificates python3 python3-numpy python3-pil
       - uses: actions/checkout@v5
       - run: python3 -m unittest discover -v tests
-  network:
-    runs-on: ubuntu-24.04       # needs a real kernel, for simulated Wi-Fi radios
-    timeout-minutes: 20
+  install:
+    # install.sh and the Wi-Fi switching, on a virtual Debian 13 with simulated radios.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - run: |
           sudo apt-get update -q
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-            network-manager wpasupplicant dnsmasq-base nftables polkitd iw hostapd ifupdown isc-dhcp-client busybox-static \
-            "linux-modules-extra-$(uname -r)"
-      - run: sudo tests/network-linux.sh
-      - if: failure()
-        run: sudo journalctl -u NetworkManager -u wpa_supplicant --no-pager | tail -150
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+      - run: tests/vm.sh

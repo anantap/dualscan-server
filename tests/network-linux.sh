@@ -50,20 +50,27 @@ iface $STICK inet dhcp
 iface $STICK inet6 auto
 EOF
 cp "$T/interfaces" /etc/network/interfaces
-systemctl restart NetworkManager
 ifup "$STICK"
+for _ in $(seq 20); do ip -4 addr show dev "$STICK" | grep -q 192.168.77. && break; sleep 1; done
 ip -4 addr show dev "$STICK" | grep 192.168.77.
-nmcli device
 
-# What install.sh does.
-id dualscan 2>/dev/null || useradd --system --shell /usr/sbin/nologin dualscan
-scripts/direct-network.sh "portra 400"
-scripts/use-networkmanager.sh
+# The whole installer, from this commit. Nobody is there to type a password, so it makes one up.
+git clone -q --bare . "$T/repo.git"
+git -C "$T/repo.git" branch -f main HEAD
+git config --global --add safe.directory '*'
+DUALSCAN_REPO="$T/repo.git" setsid ./install.sh </dev/null
+for _ in $(seq 60); do grep -q "$STICK" /etc/network/interfaces || break; sleep 1; done
 cat /etc/network/interfaces
 ! grep -q "$STICK" /etc/network/interfaces
 for _ in $(seq 40); do nmcli -g GENERAL.STATE device show "$STICK" | grep -q '^100' && break; sleep 1; done
 nmcli device
 ip -4 addr show dev "$STICK" | grep 192.168.77.
+sleep 12
+systemctl is-active dualscan avahi-daemon
+curl -fsS http://localhost/ | grep -q '<title>Dual Scan'
+curl -fsS http://localhost/api/state | python3 -c 'import json, sys; n = json.load(sys.stdin)["network"]; print(n); assert n["name"] == "Home"'
+systemctl stop dualscan
+nmcli connection modify dualscan-direct wifi-sec.psk "portra 400"
 
 # The stick's own network code, as the user it runs as.
 cat > "$T/ipad.sh" <<EOF

@@ -7,7 +7,7 @@
 # Running it again updates everything. Afterwards, open http://dualscan.local on the iPad.
 set -euo pipefail
 
-REPO=https://github.com/anantap/dualscan-server.git
+REPO=${DUALSCAN_REPO:-https://github.com/anantap/dualscan-server.git}     # the tests install from elsewhere
 SRC=/opt/dualscan/src
 SANE=/opt/dualscan/sane
 DATA=/var/lib/dualscan

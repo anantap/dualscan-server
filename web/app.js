@@ -222,6 +222,7 @@ function drawNetwork() {
   $('netList').hidden = v !== 'home';
   $('netBack').hidden = v === 'home' || v === 'moving';
   $('netGo').hidden = v === 'home' || v === 'moving';
+  $('netGo').parentElement.hidden = $('netGo').hidden;
   $('netGo').textContent = { direct: 'Switch to Direct', wifi: 'Switch to Wi-Fi', join: 'Join', other: 'Save' }[v] || '';
   $('netError').textContent = net.error || (v === 'home' && n.error) || '';
   $('netError').hidden = !$('netError').textContent;
