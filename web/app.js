@@ -232,6 +232,10 @@ function updateWork() {
   setSeg($('film'), r.film);
   $('statusName').textContent = sc.name || 'No scanner';
   $('statusText').textContent = statusText();
+  // Once there are pictures the connecting screen stays away, so its buttons live here.
+  const failed = sc.connection === 'failed';
+  $('reconnect').hidden = !failed && (sc.connection !== 'warming' || sc.simulated);
+  $('reconnect').textContent = failed ? 'Try again' : 'Skip the extra warm-up';
   $('newRoll').disabled = S.queueRunning || S.previewRunning;
   $('shutDown').hidden = !S.canShutDown;
   $('shutDown').disabled = S.queueRunning;
@@ -362,6 +366,7 @@ function updateStrip() {
       `<div class="stripsep">${label}</div>` + list.map(f =>
         `<div class="thumb" data-n="${f.number}"><div class="pic"><canvas></canvas></div><div class="meta"><span>${f.name}</span><span class="dots-slot"></span></div></div>`).join('')).join('');
     strip.dataset.key = key;
+    strip.scrollLeft = [...strip.querySelectorAll('.stripsep')].pop().offsetLeft - strip.offsetLeft;   // the strip in the scanner
     renderAll();
   }
   for (const f of allFrames()) {
@@ -524,6 +529,7 @@ function bind() {
   buildSliders();
   $('skipWarmup').onclick = () => post('/api/warmup/skip');
   $('retry').onclick = () => post('/api/retry');
+  $('reconnect').onclick = () => post(S.scanner.connection === 'failed' ? '/api/retry' : '/api/warmup/skip');
   $('rollName').onchange = () => post('/api/roll', { name: $('rollName').value });
   $('rollName').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
   $('film').onclick = e => { const v = e.target.dataset.v; if (v) { S.roll.film = v; post('/api/roll', { film: v }); renderAll(); update(); } };

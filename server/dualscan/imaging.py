@@ -82,6 +82,20 @@ def downscale(img, max_edge):
     return out
 
 
+def resize(img, max_edge):
+    """Smooth downscale so the long edge is exactly `max_edge`; smaller images stay as they are."""
+    h, w, _ = img.shape
+    if max(w, h) <= max_edge:
+        return img
+    scale = max_edge / max(w, h)
+    ww, hh = max(1, round(w * scale)), max(1, round(h * scale))
+    out = np.empty((hh, ww, 3), np.uint16)
+    for c in range(3):              # Pillow has no 16-bit RGB, so one channel at a time
+        channel = Image.fromarray(img[..., c].astype(np.float32)).resize((ww, hh), Image.Resampling.HAMMING)
+        out[..., c] = np.clip(np.asarray(channel) + 0.5, 0, 65535)
+    return out
+
+
 def rotate(img, degrees):
     """Clockwise by 0, 90, 180 or 270 degrees."""
     k = (degrees // 90) % 4

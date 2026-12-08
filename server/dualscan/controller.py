@@ -211,6 +211,9 @@ class Controller:
                 self.touch()
 
     def retry(self):
+        with self.lock:
+            if self.connection != "failed":
+                return
         self.commands.put("retry")
 
     def set_edit(self, number, edit, rotation=None):
@@ -347,7 +350,7 @@ class Controller:
                 return fh.read()
         img = imaging.rotate(imaging.read_tiff16(raw_path), rotation)
         if max_edge:
-            img = imaging.downscale(img, int(max_edge))
+            img = imaging.resize(img, int(max_edge))
         if fmt == "tiff":
             return imaging.tiff16(imaging.render(img, P, bits=16))
         return imaging.jpeg(imaging.render(img, P, bits=8), quality)
@@ -425,19 +428,20 @@ class Controller:
             try:
                 self._connect()
                 self._loop()
-            except ScannerError as e:
-                with self.lock:
-                    self.connection, self.connection_message = "failed", str(e)
-                    self.touch()
-                self._wait_for("retry")
             except Exception as e:      # keep serving the iPad whatever the scanner does
-                with self.lock:
-                    self.connection, self.connection_message = "failed", f"{type(e).__name__}: {e}"
-                    self.touch()
+                self._failed(str(e) if isinstance(e, ScannerError) else f"{type(e).__name__}: {e}")
                 self._wait_for("retry")
             if self.scanner:
                 self.scanner.close()
                 self.scanner = None
+
+    def _failed(self, message):
+        """The scanner stopped. The frame it was on goes back a step, so trying again picks it up."""
+        with self.lock:
+            for f in self.frames:
+                f.phase = {"previewing": "empty", "scanning": "queued"}.get(f.phase, f.phase)
+            self.connection, self.connection_message = "failed", message
+            self.touch()
 
     def _saver(self):
         while True:
@@ -486,7 +490,7 @@ class Controller:
                         self.touch()
                     self._preview_all()
                 else:
-                    self._drain(timeout=1.5)
+                    self._next(timeout=1.5)     # drops commands that need a holder
                 continue
             cmd = self._next(timeout=None)
             if cmd == "queue":
@@ -503,12 +507,6 @@ class Controller:
         except queue.Empty:
             return None
 
-    def _drain(self, timeout):
-        """While there is no holder: wait, and drop commands that need one."""
-        cmd = self._next(timeout)
-        if cmd == "retry":
-            raise ScannerError("Reconnecting")
-
     def _strip_has_more(self):
         with self.lock:
             return any(not f.skipped and not f.scanned and f.phase != "scanning" for f in self.frames)
@@ -519,6 +517,10 @@ class Controller:
         except ScannerError as e:
             with self.lock:
                 self.message = str(e)
+        self._holder_out()
+
+    def _holder_out(self):
+        """Ejected, or pulled out by hand: what goes in next may be another strip."""
         with self.lock:
             self.holder_in = False
             if any(f.scanned for f in self.frames):
@@ -548,10 +550,7 @@ class Controller:
                 try:
                     r = self.scanner.scan(f.position, self.settings, True, self._progress(f))
                 except NoHolder:
-                    with self.lock:
-                        f.phase = "empty"
-                        self.holder_in = False
-                        self.touch()
+                    self._holder_out()
                     return
                 with self.lock:
                     f.source = r.image
@@ -577,7 +576,8 @@ class Controller:
         return report
 
     def _run_queue(self):
-        """Scans the queue; True when it ran out (not paused, no error)."""
+        """Scans the queue; True when it ran out (not paused or cancelled, holder still in).
+        Any other scanner error means reconnecting, so it goes up to `run`."""
         with self.lock:
             self.queue_running, self.pause_requested = True, False
             self.touch()
@@ -598,9 +598,10 @@ class Controller:
                     with self.lock:
                         f.phase = "queued"
                     return False
-                except ScannerError as e:
+                except NoHolder as e:
                     with self.lock:
-                        f.phase, f.error, self.message = "queued", str(e), str(e)
+                        self.message = str(e)
+                    self._holder_out()
                     return False
                 self._finish(f, r)
         finally:

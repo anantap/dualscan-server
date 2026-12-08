@@ -146,6 +146,10 @@ class SaneScanner:
         if self.handle:
             self.lib.sane_close(self.handle)
             self.handle = ctypes.c_void_p()
+        # Start SANE afresh next time, so a scanner that was unplugged is found again.
+        if self.sane.initialized:
+            self.lib.sane_exit()
+            self.sane.initialized = False
 
     def scan(self, position, settings, preview, progress):
         """Scans one frame (1...6) of the holder; returns linear 16-bit RGB (H×W×3)."""
