@@ -4,18 +4,21 @@ import * as conv from './converter.js';
 
 const $ = id => document.getElementById(id);
 const THUMB_EDGE = 360;
-const SLIDERS = [
-  ['exposure', 'Exposure', -100, 100, 0],
-  ['contrast', 'Contrast', 0, 100, 30],
-  ['black', 'Blacks', -50, 50, 0],
-  ['white', 'Whites', -50, 50, 0],
-  ['temp', 'Temperature', -100, 100, 0],
-  ['tint', 'Tint', -100, 100, 0],
-  ['saturation', 'Saturation', 0, 200, 100],
+// What you can correct, in steps. `step` is one step in the edit's own numbers; `dial` is what
+// Dial view shows.
+const SETTINGS = [
+  { key: 'cyan', label: 'Cyan', group: 'Colour', min: -30, max: 30, def: 0, step: 1, dial: true },
+  { key: 'magenta', label: 'Magenta', group: 'Colour', min: -30, max: 30, def: 0, step: 1, dial: true },
+  { key: 'yellow', label: 'Yellow', group: 'Colour', min: -30, max: 30, def: 0, step: 1, dial: true },
+  { key: 'density', label: 'Density', group: 'Colour', min: -30, max: 30, def: 0, step: 1, dial: true },
+  { key: 'temp', label: 'Temperature', group: 'Colour', min: -100, max: 100, def: 0, step: 5 },
+  { key: 'tint', label: 'Tint', group: 'Colour', min: -100, max: 100, def: 0, step: 5 },
+  { key: 'exposure', label: 'Exposure', group: 'Tone', min: -100, max: 100, def: 0, step: 5 },
+  { key: 'contrast', label: 'Contrast', group: 'Tone', min: 0, max: 100, def: 30, step: 2, dial: true },
+  { key: 'black', label: 'Blacks', group: 'Tone', min: -50, max: 50, def: 0, step: 2, dial: true },
+  { key: 'white', label: 'Whites', group: 'Tone', min: -50, max: 50, def: 0, step: 2, dial: true },
+  { key: 'saturation', label: 'Saturation', group: 'Tone', min: 0, max: 200, def: 100, step: 2, dial: true },
 ];
-// Noritsu-style steps: whole numbers, as many as you like up to CMYD_MAX.
-const CMYD = [['cyan', 'C', 'Cyan'], ['magenta', 'M', 'Magenta'], ['yellow', 'Y', 'Yellow'], ['density', 'D', 'Density']];
-const CMYD_MAX = 30;
 const DEFAULT_EDIT = { exposure: 0, contrast: 30, black: 0, white: 0, temp: 0, tint: 0, saturation: 100, wb: [0, 0, 0],
   cyan: 0, magenta: 0, yellow: 0, density: 0 };
 
@@ -28,7 +31,9 @@ let selectMode = false;
 let showNegative = false;
 let picking = null;                 // 'base' | 'grey'
 let warmupEnd = 0;
-let exportSize = 0;
+let tab = 'edit';                   // edit, scan, export
+let dialView = localStorage.dialView === '1';
+let setting = 'cyan';               // the one the keys and the Dial change
 
 // ---------------------------------------------------------------- talking to the stick
 
@@ -348,53 +353,32 @@ function updateWork() {
   const r = S.roll, sc = S.scanner;
   if (document.activeElement !== $('rollName')) $('rollName').value = r.name;
   setSeg($('film'), r.film);
-  $('statusName').textContent = sc.name || 'No scanner';
+  $('statusName').textContent = sc.name || 'Scanner';
   $('statusText').textContent = statusText();
+  $('dialCell').hidden = !dialView;
   // Once there are pictures the connecting screen stays away, so its buttons live here.
   const failed = sc.connection === 'failed';
   $('reconnect').hidden = !failed && (sc.connection !== 'warming' || sc.simulated);
   $('reconnect').textContent = failed ? 'Try again' : 'Skip the extra warm-up';
+  if (failed && !wasFailed) toast('Scanner problem: ' + (sc.message || 'it stopped answering.'));
+  wasFailed = failed;
   $('newRoll').disabled = S.queueRunning || S.previewRunning;
   $('shutDown').hidden = !S.canShutDown;
   $('shutDown').disabled = S.queueRunning;
 
-  // Scan card
-  const dpi = $('dpi');
-  if (dpi.dataset.list !== String(sc.resolutions)) {
-    dpi.innerHTML = sc.resolutions.map((v, i, a) => `<button data-v="${v}">${v}${i === a.length - 1 ? ' dpi' : ''}</button>`).join('');
-    dpi.dataset.list = String(sc.resolutions);
-  }
-  setSeg(dpi, String(r.settings.dpi));
-  $('ae').checked = r.settings.autoExposure;
-  $('af').checked = r.settings.autofocus;
-  $('ms').checked = r.settings.multiSample;
-
-  const sel = selectedFrames().filter(f => S.frames.includes(f));
-  const canQueue = sel.filter(f => f.phase === 'previewed' && !f.skipped), inQueue = sel.filter(f => f.phase === 'queued');
-  const q = $('queueToggle');
-  q.textContent = inQueue.length && !canQueue.length ? 'Remove from queue' : canQueue.length > 1 ? `Add ${canQueue.length} to queue` : 'Add to queue';
-  q.disabled = !canQueue.length && !inQueue.length;
-  const skippable = sel.filter(f => !isScanned(f));
-  $('skipToggle').textContent = skippable.length && skippable.every(f => f.skipped) ? 'Unskip' : 'Skip';
-  $('skipToggle').disabled = !skippable.length;
-  const queued = S.frames.filter(f => f.phase === 'queued').length;
-  const st = $('startQueue');
-  st.textContent = S.queueRunning ? (S.pauseRequested ? 'Pausing…' : 'Pause after this frame') : queued ? `Scan ${queued} frame${queued > 1 ? 's' : ''}` : 'Scan';
-  st.disabled = S.queueRunning ? S.pauseRequested : !queued;
-  st.classList.toggle('primary', !S.queueRunning);
-
-  // Edit card
-  const targets = editTargets();
-  $('editTarget').textContent = targets.length > 1 ? `${targets.length} frames` : selected != null ? `Frame ${String(selected).padStart(2, '0')}` : '';
+  // Under the photo: what you do to this frame
   const f = frame(selected);
-  if (f) {
-    const e = editOf(f);
-    for (const [k] of SLIDERS) {
-      const input = document.querySelector(`#sliders input[data-k="${k}"]`);
-      if (input && !input.matches(':active')) { input.value = e[k]; input.nextElementSibling.textContent = Math.round(e[k]); }
-    }
-  }
-  updateCorrection(f);
+  const sel = selectedFrames().filter(x => S.frames.includes(x));
+  const canQueue = sel.filter(x => x.phase === 'previewed' && !x.skipped), inQueue = sel.filter(x => x.phase === 'queued');
+  setCell('stageLabel', f ? f.name : '–');
+  setCell('queueToggle', inQueue.length && !canQueue.length ? 'Remove' : canQueue.length > 1 ? `Add ${canQueue.length}` : 'Add');
+  $('queueToggle').disabled = !canQueue.length && !inQueue.length;
+  const skippable = sel.filter(x => !isScanned(x));
+  setCell('skipToggle', skippable.length && skippable.every(x => x.skipped) ? 'Unskip' : 'Skip');
+  $('skipToggle').disabled = !skippable.length;
+  const shown = !!cache.get(selected)?.display;
+  for (const id of ['rotate', 'negative', 'pickBase', 'pickGrey', 'copyAll', 'resetEdit']) $(id).disabled = !shown;
+  $('negative').classList.toggle('on', showNegative);
   $('resetBase').hidden = r.baseSource === 'measured';
   $('pickBase').classList.toggle('on', picking === 'base');
   $('pickGrey').classList.toggle('on', picking === 'grey');
@@ -402,25 +386,57 @@ function updateWork() {
   $('pickHint').hidden = !picking;
   $('pickHint').textContent = picking === 'base' ? 'Tap bare, unexposed film' : 'Tap something that should be grey or white';
 
-  // Export card
-  const scans = selectedFrames().filter(isScanned);
-  $('export').textContent = scans.length > 1 ? `Export ${scans.length} scans` : 'Export scan';
-  $('export').disabled = !scans.length || exporting;
-  if (!exporting) $('exportRoll').textContent = 'Export whole roll';
-  $('exportRoll').disabled = !allFrames().some(isScanned) || exporting;
-  setSeg($('size'), String(exportSize));
+  // The right column
+  setSeg($('tabs'), tab);
+  $('paneEdit').hidden = tab !== 'edit';
+  $('paneScan').hidden = tab !== 'scan';
+  $('paneExport').hidden = tab !== 'export';
+  updateSettings(f);
+  const dpi = $('dpi');
+  if (dpi.dataset.list !== String(sc.resolutions)) {
+    dpi.innerHTML = sc.resolutions.map(v => `<button data-v="${v}">${v}</button>`).join('');
+    dpi.dataset.list = String(sc.resolutions);
+  }
+  setSeg(dpi, String(r.settings.dpi));
+  setSeg($('ae'), r.settings.autoExposure ? '1' : '0');
+  setSeg($('af'), r.settings.autofocus ? '1' : '0');
+  setSeg($('ms'), r.settings.multiSample ? '1' : '0');
+  updateScanButton();
+  updateExport();
 
-  // Stage
-  $('stageLabel').textContent = f ? f.name : '';
-  $('negative').classList.toggle('on', showNegative);
-  $('rotate').disabled = !cache.get(selected)?.display;
-  $('detail').textContent = f ? detail(f) : '';
-  updatePill();
   updateStrip();
   $('eject').disabled = S.queueRunning || S.previewRunning || !sc.holderIn;
   $('selectMode').classList.toggle('on', selectMode);
   $('selectMode').textContent = selectMode ? 'Done' : 'Select';
   scheduleRender();
+}
+let wasFailed = false;
+
+function setCell(id, text) { const el = $(id).querySelector('.val') || $(id); if (el.textContent !== text) el.textContent = text; }
+
+/** The main button, bottom right. `progress` (0...1) fills it up. */
+function setMain(el, words, progress = null) {
+  const html = words.map(w => `<span>${w}</span>`).join('');
+  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+  el.classList.toggle('busy', progress != null);
+  el.style.setProperty('--p', `${Math.round((progress || 0) * 100)}%`);
+}
+
+function updateScanButton() {
+  const b = $('startQueue'), a = S.active != null ? frame(S.active) : null;
+  const queued = S.frames.filter(f => f.phase === 'queued').length;
+  b.hidden = tab === 'export';
+  if (S.previewRunning) {
+    setMain(b, ['Reading', a ? `${a.position} / 6` : ''], a?.progress || 0);
+    b.disabled = true;
+  } else if (S.queueRunning) {
+    const done = S.frames.filter(isScanned).length;
+    setMain(b, [S.pauseRequested ? 'Pausing…' : 'Pause', a ? `${done + 1} / ${done + queued + 1}` : ''], a?.progress || 0);
+    b.disabled = S.pauseRequested;
+  } else {
+    setMain(b, [queued ? `Scan ${queued} frame${queued > 1 ? 's' : ''}` : 'Scan']);
+    b.disabled = !queued;
+  }
 }
 
 function statusText() {
@@ -431,41 +447,17 @@ function statusText() {
 
 function statusWords() {
   const sc = S.scanner;
-  if (sc.connection === 'failed') return 'Scanner problem: ' + (sc.message || '');
-  if (sc.connection !== 'ready') return 'Connecting…';
-  if (S.previewRunning) return 'Reading the strip';
-  if (S.queueRunning && S.active) return `Scanning frame ${String(S.active).padStart(2, '0')}`;
-  if (!sc.holderIn) return 'Insert the next strip';
+  if (sc.connection === 'failed') return 'Problem';
+  if (sc.connection !== 'ready') return 'Connecting';
+  if (S.previewRunning) return 'Reading';
+  if (S.queueRunning) return 'Scanning';
+  if (!sc.holderIn) return 'Insert a strip';
   return 'Ready';
 }
 
-function detail(f) {
-  if (isScanned(f) && f.fullSize) return `${f.fullSize[0]} × ${f.fullSize[1]} · 16-bit` + (f.focus != null ? ` · focus ${f.focus}` : '');
-  if (f.exposure) return `R ${f.exposure[0]} · G ${f.exposure[1]} · B ${f.exposure[2]}`;
-  return '';
-}
-
-function updatePill() {
-  const a = S.active != null ? frame(S.active) : null;
-  let text = null, button = null;
-  if (S.previewRunning && a) text = `Previewing frame ${a.position} of 6`;
-  else if (S.queueRunning && a) {
-    const done = S.frames.filter(isScanned).length, left = S.frames.filter(f => f.phase === 'queued').length;
-    text = `Frame ${a.name} · ${done + 1} of ${done + left + 1}`;
-    button = S.pauseRequested ? 'Pausing…' : 'Pause';
-  }
-  $('pill').hidden = !text;
-  if (!text) return;
-  $('pillText').textContent = text;
-  $('pillBar').style.width = `${Math.round((a.progress || 0) * 100)}%`;
-  $('pillButton').hidden = !button;
-  $('pillButton').textContent = button || '';
-}
-
-function phaseDots(f) {
-  const filled = { empty: 0, previewing: 0, previewed: 1, queued: 2, scanning: 2, scanned: 3, exported: 4 }[f.phase];
-  const busy = f.phase === 'previewing' ? 0 : f.phase === 'scanning' ? 2 : -1;
-  return `<span class="pd${f.skipped ? ' skip' : ''}">` + [0, 1, 2, 3].map(i => `<i class="${i === busy ? 'b' : i < filled ? 'f' : ''}"></i>`).join('') + '</span>';
+function frameNote(f) {
+  if (f.skipped) return 'Skip';
+  return { previewing: 'Reading', queued: 'Queue', scanning: `${Math.round(f.progress * 100)}%`, scanned: 'Done', exported: 'Saved' }[f.phase] || '';
 }
 
 function updateStrip() {
@@ -483,9 +475,9 @@ function updateStrip() {
   if (strip.dataset.key !== key) {
     strip.innerHTML = groups.map(([label, list]) =>
       `<div class="stripsep">${label}</div>` + list.map(f =>
-        `<div class="thumb" data-n="${f.number}"><div class="pic"><canvas></canvas></div><div class="meta"><span>${f.name}</span><span class="dots-slot"></span></div></div>`).join('')).join('');
+        `<div class="thumb" data-n="${f.number}"><div class="pic"><canvas></canvas></div><div class="meta"><i class="sq"></i><span>${f.name}</span><span class="pm">±</span><span class="lb"></span></div></div>`).join('')).join('');
     strip.dataset.key = key;
-    strip.scrollLeft = [...strip.querySelectorAll('.stripsep')].pop().offsetLeft - strip.offsetLeft;   // the strip in the scanner
+    strip.scrollLeft = [...strip.querySelectorAll('.stripsep')].pop().nextElementSibling.offsetLeft - strip.offsetLeft - 8;   // the strip in the scanner
     renderAll();
   }
   for (const f of allFrames()) {
@@ -495,9 +487,10 @@ function updateStrip() {
     el.classList.toggle('multi', f.number !== selected && selection.has(f.number));
     el.classList.toggle('skipped', f.skipped);
     el.classList.toggle('corrected', isCorrected(editOf(f)));
-    const dots = phaseDots(f);
-    const slot = el.querySelector('.dots-slot');
-    if (slot.innerHTML !== dots) slot.innerHTML = dots;
+    const busy = f.phase === 'scanning' || f.phase === 'previewing';
+    el.style.setProperty('--p', busy ? `${Math.round(f.progress * 100)}%` : '0%');
+    const note = el.querySelector('.lb'), text = frameNote(f);
+    if (note.textContent !== text) note.textContent = text;
   }
 }
 
@@ -549,82 +542,155 @@ function stepBack(from, to) {
   update();
 }
 
-/** One value up or down on the selected frames. */
-function nudge(key, by) {
-  const s = SLIDERS.find(x => x[0] === key);
-  const [min, max] = s ? [s[2], s[3]] : [-CMYD_MAX, CMYD_MAX];
-  for (const f of editTargets()) {
-    const e = editOf(f), v = Math.max(min, Math.min(max, Math.round(e[key]) + by));
-    if (v !== e[key]) applyEdit(f, { [key]: v }, 'key ' + key);
-  }
-  lightUp = key;
-  update();
-}
-
+const settingOf = key => SETTINGS.find(s => s.key === key);
+const shownSettings = () => SETTINGS.filter(s => !dialView || s.dial);
+const stepsOf = (s, e) => Math.round((e[s.key] - s.def) / s.step);
+const minSteps = s => Math.ceil((s.min - s.def) / s.step), maxSteps = s => Math.floor((s.max - s.def) / s.step);
 const isCorrected = e => Object.keys(DEFAULT_EDIT).some(k => String(e[k]) !== String(DEFAULT_EDIT[k]));
 const signed = v => v > 0 ? `+${v}` : v < 0 ? `−${-v}` : '0';
 
-let lightUp = null;                 // the value that just changed
-const litTimers = new Map();
-function buildCorrection() {
-  const item = (k, label) => `<span data-k="${k}">${label}<b></b></span>`;
-  $('correction').innerHTML = '<span class="group">' + CMYD.map(([k, s]) => item(k, s)).join('') + '</span><span class="group">' +
-    item('contrast', 'Contrast ') + item('black', 'Blacks ') + item('white', 'Whites ') + item('saturation', 'Sat ') + '</span>';
-  $('cmyd').innerHTML = CMYD.map(([k, , label]) =>
-    `<div class="step4" data-k="${k}"><span>${label}</span><button class="chip small" data-by="-1" aria-label="${label} less">−</button><b></b><button class="chip small" data-by="1" aria-label="${label} more">+</button></div>`).join('');
-  $('cmyd').onclick = e => { const by = e.target.dataset.by; if (by) nudge(e.target.parentElement.dataset.k, +by); };
+/** Puts a setting on the selected frames: `to` gets each frame's steps and returns the new ones. */
+function change(key, to, group) {
+  const s = settingOf(key);
+  for (const f of editTargets()) {
+    const was = stepsOf(s, editOf(f)), v = Math.max(minSteps(s), Math.min(maxSteps(s), to(was)));
+    if (v !== was) { applyEdit(f, { [key]: s.def + v * s.step }, group); lightUp = key; }
+  }
+  if (shownSettings().includes(s)) setting = key;
+  tab = 'edit';
+  update();
+}
+function nudge(key, by) { change(key, v => v + by, 'key ' + key); }
+function moveSetting(by) {
+  const list = shownSettings().map(s => s.key);
+  setting = list[(list.indexOf(setting) + by + list.length) % list.length];
+  tab = 'edit';
+  update();
 }
 
-function updateCorrection(f) {
+function setDialView(on) {
+  dialView = on;
+  localStorage.dialView = on ? '1' : '0';
+  if (!shownSettings().includes(settingOf(setting))) setting = 'cyan';
+  buildSettings();
+  update();
+  updateHelp();
+}
+
+let lightUp = null;                 // the setting that just changed
+const litTimers = new Map();
+function buildSettings() {
+  document.body.classList.toggle('dial', dialView);
+  const groups = [...new Set(SETTINGS.map(s => s.group))];
+  $('paneEdit').innerHTML = groups.map(g => `<div class="group"><span class="lb">${g}</span>` + shownSettings().filter(s => s.group === g).map(s =>
+    `<div class="set" data-k="${s.key}" role="slider" aria-label="${s.label}" aria-valuemin="${minSteps(s)}" aria-valuemax="${maxSteps(s)}"><i class="sq"></i><span class="lb">${s.label}</span><div class="ruler"><i></i><i></i></div><b class="val"></b></div>`).join('') + '</div>').join('') +
+    (dialView ? '<div id="scale"><div class="track"></div></div>' : '');
+}
+
+/** The big scale sits under its setting, or under both columns when the iPad is upright. */
+function placeScale() {
+  const scale = $('scale'), pane = $('paneEdit');
+  if (!scale) return;
+  const row = pane.querySelector('.set.sel');
+  if (getComputedStyle(pane).display === 'grid') { if (scale.parentElement !== pane) pane.append(scale); }
+  else if (row && row.nextElementSibling !== scale) row.after(scale);
+  if (scale.dataset.key === setting) return;
+  scale.dataset.key = setting;
+  const s = settingOf(setting), a = minSteps(s), z = maxSteps(s);
+  let html = '';
+  for (let k = 0; k < 2; k++) html += `<i style="left:${a * 48}px;width:${(z - a) * 48 + 1}px"></i>`;
+  for (let v = a; v <= z; v++) html += `<span data-v="${v}" style="left:${v * 48}px">${signed(v)}</span>`;
+  scale.firstChild.innerHTML = html;
+}
+
+function updateSettings(f) {
   const e = f && cache.get(f.number)?.display ? editOf(f) : null;
-  $('correction').hidden = !e;
-  for (const b of $('cmyd').querySelectorAll('button')) b.disabled = !e;
-  if (!e) return;
-  for (const el of $('correction').querySelectorAll('[data-k]')) {
-    const k = el.dataset.k;
-    el.lastChild.textContent = signed(Math.round(e[k] - DEFAULT_EDIT[k]));
-    if (k !== lightUp) continue;
-    el.classList.add('lit');
-    clearTimeout(litTimers.get(k));
-    litTimers.set(k, setTimeout(() => el.classList.remove('lit'), 700));
+  for (const row of document.querySelectorAll('.set')) {
+    const s = settingOf(row.dataset.k), v = e ? stepsOf(s, e) : 0;
+    row.style.setProperty('--v', v);
+    row.lastChild.textContent = e ? signed(v) : '–';
+    row.setAttribute('aria-valuenow', v);
+    row.classList.toggle('zero', !v);
+    row.classList.toggle('sel', s.key === setting);
+    if (s.key === lightUp) {
+      row.classList.add('lit');
+      clearTimeout(litTimers.get(s.key));
+      litTimers.set(s.key, setTimeout(() => row.classList.remove('lit'), 350));
+    }
   }
   lightUp = null;
-  for (const el of $('cmyd').children) el.querySelector('b').textContent = signed(e[el.dataset.k]);
+  placeScale();
+  const scale = $('scale');
+  if (scale) {
+    const v = e ? stepsOf(settingOf(setting), e) : 0;
+    scale.style.setProperty('--v', v);
+    for (const n of scale.querySelectorAll('span')) n.classList.toggle('at', +n.dataset.v === v);
+  }
 }
 
-function buildSliders() {
-  $('sliders').innerHTML = SLIDERS.map(([k, label, min, max, def]) =>
-    `<label class="slider"><span>${label}</span><input type="range" data-k="${k}" min="${min}" max="${max}" step="1" value="${def}"><span>${def}</span></label>`).join('');
-  for (const input of document.querySelectorAll('#sliders input')) {
-    input.addEventListener('input', () => {
-      const k = input.dataset.k, v = +input.value;
-      input.nextElementSibling.textContent = v;
-      // With several frames selected, the slider that moved goes to all of them.
-      for (const f of editTargets()) applyEdit(f, { [k]: v }, 'slider ' + k);
-      lightUp = k;
-      updateCorrection(frame(selected));
-    });
-    // Double-tap the label to reset that slider.
-    input.previousElementSibling.addEventListener('dblclick', () => {
-      const def = SLIDERS.find(s => s[0] === input.dataset.k)[4];
-      input.value = def;
-      input.dispatchEvent(new Event('input'));
-    });
-  }
+function bindSettings() {
+  const pane = $('paneEdit');
+  pane.addEventListener('click', e => { const row = e.target.closest('.set'); if (row && setting !== row.dataset.k) { setting = row.dataset.k; update(); } });
+  pane.addEventListener('dblclick', e => { const row = e.target.closest('.set'); if (row && !e.target.closest('.ruler')) change(row.dataset.k, () => 0); });
+  // A scale moves with the finger, and the value is what comes under the line.
+  let drag = null;
+  pane.addEventListener('pointerdown', e => {
+    const el = e.target.closest('.ruler, #scale'), f = frame(selected);
+    if (!el || !f || !editTargets().length) return;
+    const key = el.id === 'scale' ? setting : el.parentElement.dataset.k;
+    drag = { key, x: e.clientX, from: stepsOf(settingOf(key), editOf(f)), px: el.id === 'scale' ? 48 : 8, id: e.pointerId, group: 'drag ' + Date.now() };
+    pane.setPointerCapture(e.pointerId);
+  });
+  pane.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const v = drag.from - Math.round((e.clientX - drag.x) / drag.px);
+    if (v !== drag.last) { drag.last = v; change(drag.key, () => v, drag.group); }
+  });
+  for (const type of ['pointerup', 'pointercancel']) pane.addEventListener(type, () => { drag = null; });
+  addEventListener('resize', placeScale);
 }
 
 // ---------------------------------------------------------------- export
 
-let exporting = false;
-async function exportFrames(list) {
-  const formats = [...document.querySelectorAll('#formats input:checked')].map(i => i.value);
-  if (!formats.length) return toast('Choose at least one format.');
-  // The conversion is shared by the roll, so it needs every scan to come out as it does on screen.
-  if (allFrames().some(f => isScanned(f) && cache.get(f.number)?.version !== f.sourceVersion)) {
-    return toast('The photos are still loading. Try again in a moment.');
+let scope = 'frame', exportSize = 0;
+const formats = new Set(['jpeg']);
+let ready = null;                   // { key, id, name, url }: what a tap on the button downloads
+let preparing = null, prepareTimer = null;
+
+function exportList() { return (scope === 'roll' ? allFrames() : selectedFrames()).filter(isScanned); }
+
+/** Everything that decides what comes out of an export. */
+function exportKey(list) {
+  const scans = allFrames().filter(isScanned);
+  return JSON.stringify([list.map(f => [f.number, editOf(f), rotationOf(f)]), [...formats], exportSize, S.roll.film, S.roll.name,
+    S.roll.filmBase, S.roll.baseSource, scans.map(f => f.sourceVersion)]);
+}
+
+function updateExport() {
+  const list = exportList(), b = $('export'), n = selectedFrames().length;
+  b.hidden = tab !== 'export';
+  $('scope').firstElementChild.textContent = n > 1 ? `${n} frames` : 'This frame';
+  setSeg($('scope'), scope);
+  setSeg($('size'), String(exportSize));
+  for (const x of $('formats').children) x.classList.toggle('on', formats.has(x.dataset.v));
+  // The download is an ordinary link, so it has to be there before the tap.
+  const loaded = allFrames().every(f => !isScanned(f) || cache.get(f.number)?.version === f.sourceVersion);
+  const key = tab === 'export' && list.length && loaded ? exportKey(list) : null;
+  if (key && key !== ready?.key && key !== preparing) {
+    preparing = key;
+    clearTimeout(prepareTimer);
+    prepareTimer = setTimeout(() => prepare(key, list), 300);
   }
-  exporting = true;
-  update();
+  const ok = key && ready?.key === key;
+  if (ok) { b.href = ready.url; b.download = ready.name; } else b.removeAttribute('href');
+  $('saveName').textContent = ok ? ready.name : '–';
+  $('toPhotos').disabled = !ok || list.length !== 1;
+  const going = ok && S.downloads?.[ready.id];
+  if (going) setMain(b, ['Downloading', `${Math.min(going[0] + 1, going[1])} / ${going[1]}`], going[0] / going[1]);
+  else setMain(b, [!list.length ? 'Nothing scanned yet' : !loaded ? 'Loading the scans' : `Export ${list.length} photo${list.length > 1 ? 's' : ''}`]);
+}
+
+async function prepare(key, list) {
   try {
     // The stick renders with the edits it has; make sure the latest ones are there.
     for (const f of list) {
@@ -632,37 +698,18 @@ async function exportFrames(list) {
       const l = local.get(f.number);
       if (l) await post(`/api/frames/${f.number}/edit`, { edit: l.edit, rotation: l.rotation });
     }
-    const e = await post('/api/exports', {
-      frames: list.map(f => f.number), formats, analysis: rollAnalysis(), maxEdge: exportSize || null,
-    });
-    showSave(e, list);
+    const e = await post('/api/exports', { frames: list.map(f => f.number), formats: [...formats], analysis: rollAnalysis(), maxEdge: exportSize || null });
+    ready = { key, ...e };
   } catch (e) {
     toast('Export failed: ' + e.message);
-  } finally {
-    exporting = false;
-    update();
   }
+  update();
 }
 
-/** The export window: a plain link that Safari downloads to Files, and the photos to open one by one. */
-function showSave(e, list) {
-  $('saveTitle').textContent = list.length > 1 ? `${list.length} photos` : 'Photo ' + list[0].name;
-  $('saveGo').href = e.url;
-  $('saveGo').download = e.name;
-  $('saveGo').textContent = e.count > 1 ? 'Download zip' : 'Download';
-  $('saveText').textContent = e.count > 1 ? `${e.name}, ${e.count} files. Tap it in Files to unpack it.` : `${e.name} goes to Downloads in Files.`;
-  const an = rollAnalysis();
-  $('savePhotos').innerHTML = '';
-  for (const f of list) {
-    const b = document.createElement('button');
-    b.setAttribute('aria-label', `Open photo ${f.name}`);
-    const c = cache.get(f.number), canvas = document.createElement('canvas');
-    if (c?.thumb) drawInto(canvas, c.thumb, f, an, false);
-    b.append(canvas);
-    b.onclick = () => openPhoto(`/api/exports/${e.id}/photo/${f.number}`);
-    $('savePhotos').append(b);
-  }
-  $('save').hidden = false;
+function setTab(v) { tab = v; update(); }
+function exportNow() {
+  if (tab !== 'export') return setTab('export');
+  if ($('export').href) $('export').click();
 }
 
 /** The full-size JPEG as a picture, so touch and hold offers Save to Photos. */
@@ -691,7 +738,7 @@ function toast(text, onClose) {
   const span = document.createElement('span');
   span.textContent = text;
   const b = document.createElement('button');
-  b.className = 'chip small';
+  b.className = 'chip';
   b.textContent = 'OK';
   b.onclick = () => { $('toast').hidden = true; onClose?.(); };
   $('toast').append(span, b);
@@ -758,24 +805,29 @@ let copied = null;
 // What a key does. Another input (a number pad, a MIDI controller) can call the same: run('next').
 const ACTIONS = {
   nudge,
+  setting: moveSetting,
+  turn: by => nudge(setting, by),                  // the Dial's knob, a click
+  press: () => change(setting, () => 0),          // and the knob pressed
+  dialView: () => setDialView(!dialView),
+  tab: setTab,
   next: () => step(1),
   previous: () => step(-1),
   accept: () => step(1),
   frame: n => goTo(S.frames[n - 1]?.number),
   queue: () => press('queueToggle'),
   skip: () => press('skipToggle'),
-  scan: () => press('startQueue'),
+  scan: () => { if (!$('startQueue').disabled) $('startQueue').click(); },
   eject: () => press('eject'),
-  export: () => press('export'),
+  export: exportNow,
   reset: () => press('resetEdit'),
   rotateLeft: () => press('rotate'),
   rotateRight: () => { if (!$('rotate').disabled) rotateBy(90); },
-  copy: () => { const f = frame(selected); if (f) { copied = editOf(f); toast(`The correction of frame ${f.name} is copied.`); } },
+  copy: () => { const f = frame(selected); if (f) { copied = editOf(f); toast(`Frame ${f.name} is copied.`); } },
   paste: () => pasteEdit(copied),
   takePrevious: () => { const list = allFrames(), f = list[list.findIndex(x => x.number === selected) - 1]; if (f) pasteEdit(editOf(f)); },
   undo: () => stepBack('undo', 'redo'),
   redo: () => stepBack('redo', 'undo'),
-  help: () => { $('keys').hidden = !$('keys').hidden; },
+  help: () => { $('keys').hidden = !$('keys').hidden; helpPage = dialView ? 'dial' : 'keys'; updateHelp(); },
   close: closeTop,
 };
 function run(action, ...args) { ACTIONS[action](...args); }
@@ -786,17 +838,19 @@ const KEYS = {
   BracketLeft: ['rotateLeft'], BracketRight: ['rotateRight'], Backspace: ['reset'], Escape: ['close'], 'Shift+Slash': ['help'],
   'Cmd+Enter': ['scan'], 'Cmd+KeyC': ['copy'], 'Cmd+KeyV': ['paste'], 'Cmd+KeyZ': ['undo'], 'Cmd+Shift+KeyZ': ['redo'],
   'Cmd+KeyE': ['export'], 'Cmd+Shift+KeyE': ['eject'],
+  ArrowUp: ['setting', -1], ArrowDown: ['setting', 1], Equal: ['turn', 1], 'Shift+Equal': ['turn', 1], Minus: ['turn', -1],
+  NumpadAdd: ['turn', 1], NumpadSubtract: ['turn', -1], Digit0: ['press'], KeyL: ['dialView'],
 };
 for (let n = 1; n <= 6; n++) KEYS['Digit' + n] = ['frame', n];
 // Top row up, the row below down; Shift is five steps at once.
 for (const [up, down, key, by] of [['Q', 'A', 'cyan', 1], ['W', 'S', 'magenta', 1], ['E', 'D', 'yellow', 1], ['R', 'F', 'density', 1],
-  ['T', 'G', 'contrast', 2], ['Y', 'H', 'black', 2], ['U', 'J', 'white', 2], ['I', 'K', 'saturation', 2]]) {
+  ['T', 'G', 'contrast', 1], ['Y', 'H', 'black', 1], ['U', 'J', 'white', 1], ['I', 'K', 'saturation', 1]]) {
   KEYS['Key' + up] = ['nudge', key, by];
   KEYS['Key' + down] = ['nudge', key, -by];
   KEYS['Shift+Key' + up] = ['nudge', key, 5 * by];
   KEYS['Shift+Key' + down] = ['nudge', key, -5 * by];
 }
-const REPEATS = ['nudge', 'next', 'previous', 'undo', 'redo'];      // while held down
+const REPEATS = ['nudge', 'setting', 'turn', 'next', 'previous', 'undo', 'redo'];      // while held down
 
 function onKey(e) {
   if (e.target.matches('input:not([type=range]):not([type=checkbox]), textarea') || e.isComposing) return;
@@ -815,28 +869,38 @@ function onKey(e) {
 /** Escape: the dialog on top closes, or picking stops. */
 function closeTop() {
   const open = [...document.querySelectorAll('.sheet:not([hidden])')].pop();
-  if (open) ({ keys: () => run('help'), save: () => press('saveClose'), photo: closePhoto, network: () => press('netClose') })[open.id]?.();
+  if (open) ({ keys: () => run('help'), photo: closePhoto, network: () => press('netClose') })[open.id]?.();
   else if (picking) { picking = null; update(); }
 }
 
 const OVERVIEW = [
   ['Correct', [['Q', 'A', 'Cyan + / −'], ['W', 'S', 'Magenta + / −'], ['E', 'D', 'Yellow + / −'], ['R', 'F', 'Density + / −'],
-    ['T', 'G', 'Contrast + / −'], ['Y', 'H', 'Blacks + / −'], ['U', 'J', 'Whites + / −'], ['I', 'K', 'Saturation + / −'], ['⇧', 'Five steps at once']]],
+    ['T', 'G', 'Contrast + / −'], ['Y', 'H', 'Blacks + / −'], ['U', 'J', 'Whites + / −'], ['I', 'K', 'Saturation + / −'], ['Shift', 'Five steps at once']]],
   ['Frames', [['←', '→', 'Previous, next'], ['1–6', 'Frame of this strip'], ['Return', 'Accept, next frame'], ['Space', 'In or out of the queue'],
-    ['X', 'Skip'], ['[', ']', 'Rotate left, right'], ['⌘Return', 'Scan, or pause'], ['⌘E', 'Export'], ['⇧⌘E', 'Eject']]],
-  ['Edit', [['V', 'Same as previous frame'], ['⌘C', '⌘V', 'Copy, paste'], ['⌘Z', '⇧⌘Z', 'Undo, redo'], ['⌫', 'Reset'], ['?', 'This overview'], ['Esc', 'Close']]],
+    ['X', 'Skip'], ['[', ']', 'Turn left, right'], ['⌘Return', 'Scan, or pause'], ['⌘E', 'Export'], ['⇧⌘E', 'Eject']]],
+  ['Edit', [['↑', '↓', 'Pick a setting'], ['+', '−', 'Change it'], ['0', 'Set it to 0'], ['V', 'Same as previous frame'], ['⌘C', '⌘V', 'Copy, paste'],
+    ['⌘Z', '⇧⌘Z', 'Undo, redo'], ['⌫', 'Reset the frame'], ['L', 'Dial view'], ['Esc', 'Close']]],
 ];
+let helpPage = 'keys';
+function updateHelp() {
+  setSeg($('helpTab'), helpPage);
+  $('keyList').hidden = helpPage !== 'keys';
+  $('dialHelp').hidden = helpPage !== 'dial';
+  $('dialToggle').textContent = dialView ? 'Back to sliders' : 'Use Dial view';
+}
 function bindKeys() {
-  $('keyList').innerHTML = OVERVIEW.map(([title, rows]) => `<div><div class="cardkey">${title}</div>` + rows.map(r =>
-    `<div class="keyrow"><span>${r.slice(0, -1).map(k => `<kbd>${k}</kbd>`).join('')}</span><span>${r.at(-1)}</span></div>`).join('') + '</div>').join('');
+  $('keyList').innerHTML = OVERVIEW.map(([title, rows]) => `<div><span class="lb">${title}</span>` + rows.map(r =>
+    `<div class="keyrow"><span>${r.slice(0, -1).map(k => `<span>${k}</span>`).join('')}</span><span>${r.at(-1)}</span></div>`).join('') + '</div>').join('');
   $('keysOpen').onclick = $('keysClose').onclick = () => run('help');
+  $('helpTab').onclick = e => { const v = e.target.dataset.v; if (v) { helpPage = v; updateHelp(); } };
+  $('dialToggle').onclick = $('dialCell').onclick = () => run('dialView');
   $('keys').onclick = e => { if (e.target === $('keys')) run('help'); };
   document.addEventListener('keydown', onKey);
 }
 
 function bind() {
-  buildSliders();
-  buildCorrection();
+  buildSettings();
+  bindSettings();
   bindNetwork();
   bindKeys();
   $('skipWarmup').onclick = () => post('/api/warmup/skip');
@@ -856,9 +920,9 @@ function bind() {
     post('/api/roll/new').then(() => { cache.clear(); local.clear(); history.clear(); selected = null; selection.clear(); });
   };
   $('dpi').onclick = e => { const v = e.target.dataset.v; if (v) post('/api/roll', { settings: { dpi: +v } }); };
-  $('ae').onchange = () => post('/api/roll', { settings: { autoExposure: $('ae').checked } });
-  $('af').onchange = () => post('/api/roll', { settings: { autofocus: $('af').checked } });
-  $('ms').onchange = () => post('/api/roll', { settings: { multiSample: $('ms').checked } });
+  $('ae').onclick = e => { const v = e.target.dataset.v; if (v) post('/api/roll', { settings: { autoExposure: v === '1' } }); };
+  $('af').onclick = e => { const v = e.target.dataset.v; if (v) post('/api/roll', { settings: { autofocus: v === '1' } }); };
+  $('ms').onclick = e => { const v = e.target.dataset.v; if (v) post('/api/roll', { settings: { multiSample: v === '1' } }); };
   $('queueToggle').onclick = () => {
     const sel = selectedFrames().filter(f => S.frames.includes(f));
     const add = sel.some(f => f.phase === 'previewed' && !f.skipped);
@@ -869,7 +933,6 @@ function bind() {
     post('/api/skip', { frames: sel.map(f => f.number), skipped: !sel.every(f => f.skipped) });
   };
   $('startQueue').onclick = () => post(S.queueRunning ? '/api/queue/pause' : '/api/queue/start');
-  $('pillButton').onclick = () => post('/api/queue/pause');
   $('eject').onclick = () => post('/api/eject');
   $('shutDown').onclick = () => {
     if (!confirm('Turn the stick off? Wait for its light to go out before you unplug it.')) return;
@@ -918,11 +981,17 @@ function bind() {
     picking = null;
     update();
   });
+  $('tabs').onclick = e => { const v = e.target.closest('button')?.dataset.v; if (v) setTab(v); };
+  $('scope').onclick = e => { const v = e.target.dataset.v; if (v) { scope = v; update(); } };
   $('size').onclick = e => { const v = e.target.dataset.v; if (v != null) { exportSize = +v; update(); } };
-  $('export').onclick = () => exportFrames(selectedFrames().filter(isScanned));
-  $('exportRoll').onclick = () => exportFrames(allFrames().filter(isScanned));
-  $('saveClose').onclick = () => { $('save').hidden = true; };
-  $('saveGo').onclick = () => { $('saveText').textContent = 'The stick renders while it downloads, so this can take a while. A frame\'s fourth dot fills in once it has been sent.'; };
+  $('formats').onclick = e => {
+    const v = e.target.dataset.v;
+    if (!v) return;
+    if (!formats.delete(v)) formats.add(v);
+    if (!formats.size) formats.add(v);          // at least one
+    update();
+  };
+  $('toPhotos').onclick = () => openPhoto(`/api/exports/${ready.id}/photo/${exportList()[0].number}`);
   $('photoClose').onclick = closePhoto;
 }
 

@@ -162,6 +162,8 @@ def serve(controller, web_root, host, port):
                 self.end_headers()
                 return
             try:
+                if not photo:
+                    controller.downloading(e, 0)
                 if photo:
                     return self._send(200, e.photo(int(photo)), "image/jpeg")
                 if not zipped:
@@ -177,6 +179,9 @@ def serve(controller, web_root, host, port):
                 if not zipped:
                     self._send(500, b"The export failed.", "text/plain")
                 return
+            finally:
+                if not photo:
+                    controller.downloading(e, None)
             controller.exported(e)
 
         def _send_chunks(self, e):
@@ -187,7 +192,8 @@ def serve(controller, web_root, host, port):
             self.send_header("Cache-Control", "no-store")
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
-            for data in e.zip_chunks():
+            for sent, data in enumerate(e.zip_chunks()):
+                controller.downloading(e, min(sent, len(e.files)))
                 self.wfile.write(b"%x\r\n" % len(data))
                 self.wfile.write(data)
                 self.wfile.write(b"\r\n")
