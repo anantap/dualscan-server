@@ -154,6 +154,25 @@ a.chip { color: inherit; text-decoration: none; }
 #photo { background: #121211; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
 #photoImg { min-height: 0; max-width: 100%; object-fit: contain; -webkit-touch-callout: default; -webkit-user-select: auto; user-select: auto; }
 
+/* The frame's correction, and the keyboard */
+#correction { display: flex; flex-wrap: wrap; gap: 4px 28px; font-size: 14px; color: var(--dim); padding: 0 2px; }
+#correction .group { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+#correction span[data-k] { white-space: nowrap; transition: color .5s; }
+#correction b { font-weight: 400; color: var(--text); transition: color .5s; }
+#correction .lit, #correction .lit b { color: var(--accent); transition: none; }
+#cmyd { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 32px; }
+.step4 { display: grid; grid-template-columns: 1fr 44px 44px 44px; align-items: center; }
+.step4 b { font: 14px "Geist Pixel", monospace; text-align: center; }
+.step4 .chip { width: 44px; height: 36px; padding: 0; font-size: 16px; }
+.thumb .pic { position: relative; }
+.thumb.corrected .pic::after { content: ""; position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px rgba(0, 0, 0, .45); }
+#keys .card { width: min(860px, 100%); max-height: 100%; overflow-y: auto; background: #282623; }
+#keyList { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 24px 32px; }
+.keyrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 36px; border-top: 1px solid var(--line); margin-top: 2px; }
+.keyrow span:first-child { display: flex; gap: 6px; }
+.keyrow span:last-child { color: var(--dim); text-align: right; }
+kbd { font: 13px "Geist Pixel", Geist, monospace; min-width: 28px; padding: 3px 7px; text-align: center; border-radius: 7px; background: var(--fill); }
+
 #network .card { background: #282623; max-height: 100%; overflow-y: auto; }
 #network .field { width: 100%; font-size: 16px; }
 #netForm:not([hidden]) { display: flex; flex-direction: column; gap: 8px; }

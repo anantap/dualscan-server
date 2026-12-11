@@ -26,6 +26,41 @@ Photos, open it from the export window and touch and hold it.
 3. Plug in the scanner, turn it on, and open **http://dualscan.local** on the iPad.
    In Safari: Share › Add to Home Screen, and it opens like an app.
 
+### Keyboard
+
+With a keyboard on the iPad it works like a Noritsu: correct a frame in fixed steps, then on to
+the next. `?` shows the keys.
+
+| Keys | |
+|---|---|
+| `Q` / `A` | cyan + / − (less / more red) |
+| `W` / `S` | magenta + / − (less / more green) |
+| `E` / `D` | yellow + / − (less / more blue) |
+| `R` / `F` | density + / − (darker / lighter) |
+| `T` / `G` | contrast + / − |
+| `Y` / `H` | blacks + / − |
+| `U` / `J` | whites + / − |
+| `I` / `K` | saturation + / − |
+| `Shift` with those | five steps at once |
+| `←` `→` | previous, next frame |
+| `1` to `6` | a frame of the strip in the scanner |
+| `Return` | accept: next frame |
+| `Space` | in or out of the scan queue |
+| `X` | skip, unskip |
+| `⌘Return` | scan the queue, or pause it |
+| `[` `]` | rotate left, right |
+| `⌫` | reset the correction |
+| `V` | same correction as the previous frame |
+| `⌘C` `⌘V` | copy, paste the correction (to all selected frames) |
+| `⌘Z` `⇧⌘Z` | undo, redo, per frame |
+| `⌘E` | export the selected frames |
+| `⇧⌘E` | eject |
+| `Esc` | close a window |
+
+The keys go by their place on a US keyboard. A C/M/Y/D step is about 1/10 stop (`CMY_STEP`, in both
+`converter.js` and `imaging.py`); one of contrast, blacks, whites or saturation is 2. What each
+key does is the `ACTIONS` table in `app.js`, so another input can call the same.
+
 ### Wi-Fi or Direct
 
 The Connection button switches between the two:

@@ -8,6 +8,10 @@
 const MAX_V = 65535, BINS = 2048, D_MAX = 5;
 const N_MIN = -1, N_MAX = 2, CURVE_N = 32768;
 const C_SCALE = (CURVE_N - 1) / (N_MAX - N_MIN);
+// One C/M/Y/D step, in the log exposure the paper curve takes: 2 log units span its
+// 0...1, so a stop (0.301) is 0.15 and a tenth of a stop about 0.015, like a Noritsu step.
+// The same number is CMY_STEP in server/dualscan/imaging.py.
+export const CMY_STEP = 0.015;
 
 const DLUT = new Float32Array(65536);
 for (let i = 0; i < 65536; i++) DLUT[i] = -Math.log10(Math.max(i, 1) / MAX_V);
@@ -130,10 +134,12 @@ function paperCurve8(contrast, black, white) {
 export function params(an, e, film) {
   const positive = film === 'slide', t = 0.0015, wb = e.wb || [0, 0, 0];
   const ex = e.exposure * 0.003;
+  // Noritsu's way round: C+ is more cyan (less red), M+ less green, Y+ less blue, D+ denser.
+  const d = e.density || 0, cmy = [e.cyan || 0, e.magenta || 0, e.yellow || 0].map(v => -(v + d) * CMY_STEP);
   return {
     lo: positive ? an.hi : an.lo,
     scale: [0, 1, 2].map(c => (positive ? -1 : 1) / (an.hi[c] - an.lo[c])),
-    off: [ex + wb[0] + e.temp * t, ex + wb[1] - e.tint * t, ex + wb[2] - e.temp * t],
+    off: [ex + wb[0] + e.temp * t + cmy[0], ex + wb[1] - e.tint * t + cmy[1], ex + wb[2] - e.temp * t + cmy[2]],
     curve: paperCurve8(e.contrast, e.black, e.white),
     sat: e.saturation / 100,
     bw: film === 'bw',

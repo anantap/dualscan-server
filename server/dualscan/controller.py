@@ -24,7 +24,8 @@ from .scanner import Cancelled, NoHolder, ScannerError
 
 EDIT_EDGE = 2000          # long edge of the copy the iPad edits on
 DEFAULT_EDIT = {"exposure": 0, "contrast": 30, "black": 0, "white": 0,
-                "temp": 0, "tint": 0, "saturation": 100, "wb": [0, 0, 0]}
+                "temp": 0, "tint": 0, "saturation": 100, "wb": [0, 0, 0],
+                "cyan": 0, "magenta": 0, "yellow": 0, "density": 0}    # C/M/Y/D in Noritsu steps
 EDIT_KEYS = set(DEFAULT_EDIT)
 # Source versions are unique across rolls and restarts, so the iPad never keeps a stale copy.
 _versions = itertools.count(int(time.time() * 1000) % 1_000_000_000)

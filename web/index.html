@@ -69,9 +69,11 @@
         <div id="stageLabel" class="pixel"></div>
         <div id="pickHint" hidden></div>
       </div>
+      <div id="correction" class="pixel" hidden></div>
       <div id="tools">
         <button class="chip icon" id="rotate" title="Rotate left"><svg viewBox="0 0 24 24"><path d="M4 9a8 8 0 1 1 1.5 7.5" /><path d="M4 4v5h5"/></svg></button>
         <button class="chip" id="negative">Negative</button>
+        <button class="chip icon" id="keysOpen" title="Keyboard" aria-label="Keyboard shortcuts">?</button>
         <div class="spacer"></div>
         <div id="pill" hidden><span id="pillText"></span><span class="bar"><i id="pillBar"></i></span><button class="chip small" id="pillButton"></button></div>
         <div class="dim pixel" id="detail"></div>
@@ -94,6 +96,7 @@
 
       <div class="card">
         <div class="row"><div class="cardkey">Edit</div><div class="spacer"></div><span class="dim" id="editTarget"></span></div>
+        <div id="cmyd"></div>
         <div id="sliders"></div>
         <div class="row">
           <button class="chip" id="pickBase">Pick film base</button>
@@ -146,6 +149,13 @@
 <div id="photo" class="sheet" hidden>
   <img id="photoImg" alt="The exported photo">
   <div class="row"><span id="photoText"></span><button class="chip" id="photoClose">Close</button></div>
+</div>
+
+<div id="keys" class="sheet" hidden>
+  <div class="card">
+    <div class="row"><div class="l">Keyboard</div><div class="spacer"></div><button class="chip small" id="keysClose">Close</button></div>
+    <div id="keyList"></div>
+  </div>
 </div>
 
 <div id="network" class="sheet" hidden>

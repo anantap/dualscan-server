@@ -13,6 +13,9 @@ from PIL import Image
 MAX_V = 65535.0
 N_MIN, N_MAX, CURVE_N = -1.0, 2.0, 32768
 C_SCALE = (CURVE_N - 1) / (N_MAX - N_MIN)
+# One C/M/Y/D step in the log exposure of the paper curve, about 1/10 stop like a Noritsu step.
+# The same number is CMY_STEP in web/converter.js.
+CMY_STEP = 0.015
 DLUT = (-np.log10(np.maximum(np.arange(65536), 1) / MAX_V)).astype(np.float32)
 
 
@@ -130,10 +133,13 @@ def params(analysis, edit, film):
     wb = edit.get("wb", [0, 0, 0])
     temp, tint = edit.get("temp", 0), edit.get("tint", 0)
     lo_a, hi_a = analysis["lo"], analysis["hi"]
+    # Noritsu's way round: C+ is more cyan (less red), M+ less green, Y+ less blue, D+ denser.
+    d = edit.get("density", 0)
+    cmy = [-(edit.get(k, 0) + d) * CMY_STEP for k in ("cyan", "magenta", "yellow")]
     return {
         "lo": np.array(hi_a if positive else lo_a, np.float32),
         "scale": np.array([(-1 if positive else 1) / (hi_a[c] - lo_a[c]) for c in range(3)], np.float32),
-        "off": np.array([e + wb[0] + temp * t, e + wb[1] - tint * t, e + wb[2] - temp * t], np.float32),
+        "off": np.array([e + wb[0] + temp * t + cmy[0], e + wb[1] - tint * t + cmy[1], e + wb[2] - temp * t + cmy[2]], np.float32),
         "curve": paper_curve(edit.get("contrast", 30), edit.get("black", 0), edit.get("white", 0)),
         "sat": edit.get("saturation", 100) / 100,
         "bw": film == "bw",

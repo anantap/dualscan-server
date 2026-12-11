@@ -13,7 +13,11 @@ const SLIDERS = [
   ['tint', 'Tint', -100, 100, 0],
   ['saturation', 'Saturation', 0, 200, 100],
 ];
-const DEFAULT_EDIT = { exposure: 0, contrast: 30, black: 0, white: 0, temp: 0, tint: 0, saturation: 100, wb: [0, 0, 0] };
+// Noritsu-style steps: whole numbers, as many as you like up to CMYD_MAX.
+const CMYD = [['cyan', 'C', 'Cyan'], ['magenta', 'M', 'Magenta'], ['yellow', 'Y', 'Yellow'], ['density', 'D', 'Density']];
+const CMYD_MAX = 30;
+const DEFAULT_EDIT = { exposure: 0, contrast: 30, black: 0, white: 0, temp: 0, tint: 0, saturation: 100, wb: [0, 0, 0],
+  cyan: 0, magenta: 0, yellow: 0, density: 0 };
 
 let S = null;                       // the stick's state
 const cache = new Map();            // number → { version, src, rotation, display, thumb, hist, base }
@@ -387,9 +391,10 @@ function updateWork() {
     const e = editOf(f);
     for (const [k] of SLIDERS) {
       const input = document.querySelector(`#sliders input[data-k="${k}"]`);
-      if (input && !input.matches(':active') && document.activeElement !== input) { input.value = e[k]; input.nextElementSibling.textContent = Math.round(e[k]); }
+      if (input && !input.matches(':active')) { input.value = e[k]; input.nextElementSibling.textContent = Math.round(e[k]); }
     }
   }
+  updateCorrection(f);
   $('resetBase').hidden = r.baseSource === 'measured';
   $('pickBase').classList.toggle('on', picking === 'base');
   $('pickGrey').classList.toggle('on', picking === 'grey');
@@ -489,6 +494,7 @@ function updateStrip() {
     el.classList.toggle('sel', f.number === selected);
     el.classList.toggle('multi', f.number !== selected && selection.has(f.number));
     el.classList.toggle('skipped', f.skipped);
+    el.classList.toggle('corrected', isCorrected(editOf(f)));
     const dots = phaseDots(f);
     const slot = el.querySelector('.dots-slot');
     if (slot.innerHTML !== dots) slot.innerHTML = dots;
@@ -517,6 +523,75 @@ function setLocal(f, changes) {
   }, 250));
 }
 
+// Every edit goes through here, so it can be undone: per frame, with the edit as it was before.
+const history = new Map();          // number → { undo: [], redo: [], group, at }
+function applyEdit(f, changes, group = null) {
+  const h = history.get(f.number) || { undo: [], redo: [] };
+  const now = Date.now();
+  // A dragged slider or a key held down is one step back, not fifty.
+  if (!group || h.group !== group || now - h.at > 1000) h.undo.push(editOf(f));
+  if (h.undo.length > 100) h.undo.shift();
+  h.redo = [];
+  h.group = group;
+  h.at = now;
+  history.set(f.number, h);
+  setLocal(f, { edit: changes });
+  renderFrame(f.number);
+}
+
+function stepBack(from, to) {
+  const f = frame(selected), h = f && history.get(f.number);
+  if (!h?.[from].length) return;
+  h[to].push(editOf(f));
+  h.group = null;
+  setLocal(f, { edit: h[from].pop() });
+  renderFrame(f.number);
+  update();
+}
+
+/** One value up or down on the selected frames. */
+function nudge(key, by) {
+  const s = SLIDERS.find(x => x[0] === key);
+  const [min, max] = s ? [s[2], s[3]] : [-CMYD_MAX, CMYD_MAX];
+  for (const f of editTargets()) {
+    const e = editOf(f), v = Math.max(min, Math.min(max, Math.round(e[key]) + by));
+    if (v !== e[key]) applyEdit(f, { [key]: v }, 'key ' + key);
+  }
+  lightUp = key;
+  update();
+}
+
+const isCorrected = e => Object.keys(DEFAULT_EDIT).some(k => String(e[k]) !== String(DEFAULT_EDIT[k]));
+const signed = v => v > 0 ? `+${v}` : v < 0 ? `−${-v}` : '0';
+
+let lightUp = null;                 // the value that just changed
+const litTimers = new Map();
+function buildCorrection() {
+  const item = (k, label) => `<span data-k="${k}">${label}<b></b></span>`;
+  $('correction').innerHTML = '<span class="group">' + CMYD.map(([k, s]) => item(k, s)).join('') + '</span><span class="group">' +
+    item('contrast', 'Contrast ') + item('black', 'Blacks ') + item('white', 'Whites ') + item('saturation', 'Sat ') + '</span>';
+  $('cmyd').innerHTML = CMYD.map(([k, , label]) =>
+    `<div class="step4" data-k="${k}"><span>${label}</span><button class="chip small" data-by="-1" aria-label="${label} less">−</button><b></b><button class="chip small" data-by="1" aria-label="${label} more">+</button></div>`).join('');
+  $('cmyd').onclick = e => { const by = e.target.dataset.by; if (by) nudge(e.target.parentElement.dataset.k, +by); };
+}
+
+function updateCorrection(f) {
+  const e = f && cache.get(f.number)?.display ? editOf(f) : null;
+  $('correction').hidden = !e;
+  for (const b of $('cmyd').querySelectorAll('button')) b.disabled = !e;
+  if (!e) return;
+  for (const el of $('correction').querySelectorAll('[data-k]')) {
+    const k = el.dataset.k;
+    el.lastChild.textContent = signed(Math.round(e[k] - DEFAULT_EDIT[k]));
+    if (k !== lightUp) continue;
+    el.classList.add('lit');
+    clearTimeout(litTimers.get(k));
+    litTimers.set(k, setTimeout(() => el.classList.remove('lit'), 700));
+  }
+  lightUp = null;
+  for (const el of $('cmyd').children) el.querySelector('b').textContent = signed(e[el.dataset.k]);
+}
+
 function buildSliders() {
   $('sliders').innerHTML = SLIDERS.map(([k, label, min, max, def]) =>
     `<label class="slider"><span>${label}</span><input type="range" data-k="${k}" min="${min}" max="${max}" step="1" value="${def}"><span>${def}</span></label>`).join('');
@@ -525,7 +600,9 @@ function buildSliders() {
       const k = input.dataset.k, v = +input.value;
       input.nextElementSibling.textContent = v;
       // With several frames selected, the slider that moved goes to all of them.
-      for (const f of editTargets()) { setLocal(f, { edit: { [k]: v } }); renderFrame(f.number); }
+      for (const f of editTargets()) applyEdit(f, { [k]: v }, 'slider ' + k);
+      lightUp = k;
+      updateCorrection(frame(selected));
     });
     // Double-tap the label to reset that slider.
     input.previousElementSibling.addEventListener('dblclick', () => {
@@ -639,9 +716,129 @@ function select(n) {
   update();
 }
 
+function rotateBy(degrees) {
+  for (const f of editTargets()) {
+    setLocal(f, { rotation: (rotationOf(f) + degrees) % 360 });
+    makeDisplay(f.number);
+    renderFrame(f.number);
+  }
+  update();
+}
+
+// ---------------------------------------------------------------- actions and keys
+
+/** Shows one frame, and only that one, like a tap on it. */
+function goTo(n) {
+  if (!frame(n)) return;
+  selectMode = false;
+  select(n);
+  const strip = $('strip'), t = strip.querySelector('.thumb.sel').getBoundingClientRect(), s = strip.getBoundingClientRect();
+  if (t.left < s.left) strip.scrollLeft += t.left - s.left - 8;
+  else if (t.right > s.right) strip.scrollLeft += t.right - s.right + 8;
+}
+
+function step(by) {
+  const list = allFrames().map(f => f.number);
+  goTo(list[list.indexOf(selected) + by]);
+}
+
+/** As if the button was tapped: nothing happens while it can't be. */
+function press(id) {
+  const b = $(id);
+  if (!b.disabled && !b.hidden) b.click();
+}
+
+function pasteEdit(edit) {
+  if (!edit) return;
+  for (const f of editTargets()) applyEdit(f, { ...edit, wb: [...edit.wb] });
+  update();
+}
+
+let copied = null;
+// What a key does. Another input (a number pad, a MIDI controller) can call the same: run('next').
+const ACTIONS = {
+  nudge,
+  next: () => step(1),
+  previous: () => step(-1),
+  accept: () => step(1),
+  frame: n => goTo(S.frames[n - 1]?.number),
+  queue: () => press('queueToggle'),
+  skip: () => press('skipToggle'),
+  scan: () => press('startQueue'),
+  eject: () => press('eject'),
+  export: () => press('export'),
+  reset: () => press('resetEdit'),
+  rotateLeft: () => press('rotate'),
+  rotateRight: () => { if (!$('rotate').disabled) rotateBy(90); },
+  copy: () => { const f = frame(selected); if (f) { copied = editOf(f); toast(`The correction of frame ${f.name} is copied.`); } },
+  paste: () => pasteEdit(copied),
+  takePrevious: () => { const list = allFrames(), f = list[list.findIndex(x => x.number === selected) - 1]; if (f) pasteEdit(editOf(f)); },
+  undo: () => stepBack('undo', 'redo'),
+  redo: () => stepBack('redo', 'undo'),
+  help: () => { $('keys').hidden = !$('keys').hidden; },
+  close: closeTop,
+};
+function run(action, ...args) { ACTIONS[action](...args); }
+
+// Places on the keyboard (event.code), so other languages and Shift don't matter.
+const KEYS = {
+  ArrowRight: ['next'], ArrowLeft: ['previous'], Enter: ['accept'], Space: ['queue'], KeyX: ['skip'], KeyV: ['takePrevious'],
+  BracketLeft: ['rotateLeft'], BracketRight: ['rotateRight'], Backspace: ['reset'], Escape: ['close'], 'Shift+Slash': ['help'],
+  'Cmd+Enter': ['scan'], 'Cmd+KeyC': ['copy'], 'Cmd+KeyV': ['paste'], 'Cmd+KeyZ': ['undo'], 'Cmd+Shift+KeyZ': ['redo'],
+  'Cmd+KeyE': ['export'], 'Cmd+Shift+KeyE': ['eject'],
+};
+for (let n = 1; n <= 6; n++) KEYS['Digit' + n] = ['frame', n];
+// Top row up, the row below down; Shift is five steps at once.
+for (const [up, down, key, by] of [['Q', 'A', 'cyan', 1], ['W', 'S', 'magenta', 1], ['E', 'D', 'yellow', 1], ['R', 'F', 'density', 1],
+  ['T', 'G', 'contrast', 2], ['Y', 'H', 'black', 2], ['U', 'J', 'white', 2], ['I', 'K', 'saturation', 2]]) {
+  KEYS['Key' + up] = ['nudge', key, by];
+  KEYS['Key' + down] = ['nudge', key, -by];
+  KEYS['Shift+Key' + up] = ['nudge', key, 5 * by];
+  KEYS['Shift+Key' + down] = ['nudge', key, -5 * by];
+}
+const REPEATS = ['nudge', 'next', 'previous', 'undo', 'redo'];      // while held down
+
+function onKey(e) {
+  if (e.target.matches('input:not([type=range]):not([type=checkbox]), textarea') || e.isComposing) return;
+  if (e.ctrlKey || e.altKey) return;
+  const combo = (e.metaKey ? 'Cmd+' : '') + (e.shiftKey ? 'Shift+' : '') + e.code.replace('NumpadEnter', 'Enter');
+  const found = e.key === '?' && !e.metaKey ? ['help'] : KEYS[combo];
+  if (!found) return;
+  const [action, ...args] = found;
+  const open = document.querySelector('.sheet:not([hidden])');
+  // Behind a dialog, and before there are pictures, only these work.
+  if (open ? action !== 'close' && !(action === 'help' && open.id === 'keys') : $('work').hidden && action !== 'help') return;
+  e.preventDefault();
+  if (!e.repeat || REPEATS.includes(action)) run(action, ...args);
+}
+
+/** Escape: the dialog on top closes, or picking stops. */
+function closeTop() {
+  const open = [...document.querySelectorAll('.sheet:not([hidden])')].pop();
+  if (open) ({ keys: () => run('help'), save: () => press('saveClose'), photo: closePhoto, network: () => press('netClose') })[open.id]?.();
+  else if (picking) { picking = null; update(); }
+}
+
+const OVERVIEW = [
+  ['Correct', [['Q', 'A', 'Cyan + / −'], ['W', 'S', 'Magenta + / −'], ['E', 'D', 'Yellow + / −'], ['R', 'F', 'Density + / −'],
+    ['T', 'G', 'Contrast + / −'], ['Y', 'H', 'Blacks + / −'], ['U', 'J', 'Whites + / −'], ['I', 'K', 'Saturation + / −'], ['⇧', 'Five steps at once']]],
+  ['Frames', [['←', '→', 'Previous, next'], ['1–6', 'Frame of this strip'], ['Return', 'Accept, next frame'], ['Space', 'In or out of the queue'],
+    ['X', 'Skip'], ['[', ']', 'Rotate left, right'], ['⌘Return', 'Scan, or pause'], ['⌘E', 'Export'], ['⇧⌘E', 'Eject']]],
+  ['Edit', [['V', 'Same as previous frame'], ['⌘C', '⌘V', 'Copy, paste'], ['⌘Z', '⇧⌘Z', 'Undo, redo'], ['⌫', 'Reset'], ['?', 'This overview'], ['Esc', 'Close']]],
+];
+function bindKeys() {
+  $('keyList').innerHTML = OVERVIEW.map(([title, rows]) => `<div><div class="cardkey">${title}</div>` + rows.map(r =>
+    `<div class="keyrow"><span>${r.slice(0, -1).map(k => `<kbd>${k}</kbd>`).join('')}</span><span>${r.at(-1)}</span></div>`).join('') + '</div>').join('');
+  $('keysOpen').onclick = $('keysClose').onclick = () => run('help');
+  $('keys').onclick = e => { if (e.target === $('keys')) run('help'); };
+  document.addEventListener('keydown', onKey);
+}
+
 function bind() {
   buildSliders();
+  buildCorrection();
   bindNetwork();
+  bindKeys();
   $('skipWarmup').onclick = () => post('/api/warmup/skip');
   $('retry').onclick = () => post('/api/retry');
   $('reconnect').onclick = () => post(S.scanner.connection === 'failed' ? '/api/retry' : '/api/warmup/skip');
@@ -656,7 +853,7 @@ function bind() {
       const warn = open ? `\n\n${open} ${open === 1 ? 'scan has' : 'scans have'} not been exported yet and will be lost.` : '';
       if (!confirm(`Start a new roll? The scans of this roll are deleted from the stick.${warn}`)) return;
     }
-    post('/api/roll/new').then(() => { cache.clear(); local.clear(); selected = null; selection.clear(); });
+    post('/api/roll/new').then(() => { cache.clear(); local.clear(); history.clear(); selected = null; selection.clear(); });
   };
   $('dpi').onclick = e => { const v = e.target.dataset.v; if (v) post('/api/roll', { settings: { dpi: +v } }); };
   $('ae').onchange = () => post('/api/roll', { settings: { autoExposure: $('ae').checked } });
@@ -685,23 +882,16 @@ function bind() {
   };
   $('strip').onclick = e => { const t = e.target.closest('.thumb'); if (t) select(+t.dataset.n); };
   $('negative').onclick = () => { showNegative = !showNegative; update(); };
-  $('rotate').onclick = () => {
-    for (const f of editTargets()) {
-      setLocal(f, { rotation: (rotationOf(f) + 270) % 360 });
-      makeDisplay(f.number);
-      renderFrame(f.number);
-    }
-    update();
-  };
+  $('rotate').onclick = () => rotateBy(270);
   $('resetEdit').onclick = () => {
-    for (const f of editTargets()) { setLocal(f, { edit: { ...DEFAULT_EDIT } }); renderFrame(f.number); }
+    for (const f of editTargets()) if (isCorrected(editOf(f))) applyEdit(f, { ...DEFAULT_EDIT });
     update();
   };
   $('copyAll').onclick = () => {
     const src = frame(selected);
     if (!src) return;
     const e = editOf(src);
-    for (const f of allFrames()) if (f !== src && cache.get(f.number)?.display) { setLocal(f, { edit: { ...e } }); renderFrame(f.number); }
+    for (const f of allFrames()) if (f !== src && cache.get(f.number)?.display) applyEdit(f, { ...e });
     toast('This edit now applies to every frame.');
   };
   $('pickBase').onclick = () => { picking = picking === 'base' ? null : 'base'; update(); };
@@ -723,8 +913,7 @@ function bind() {
       // Balance this frame so the tapped spot comes out grey; only this frame changes.
       const n = conv.normalized(rollAnalysis(), D, S.roll.film === 'slide');
       const m = (n[0] + n[1] + n[2]) / 3;
-      setLocal(f, { edit: { wb: n.map(v => m - v), temp: 0, tint: 0 } });
-      renderFrame(f.number);
+      applyEdit(f, { wb: n.map(v => m - v), temp: 0, tint: 0 });
     }
     picking = null;
     update();
