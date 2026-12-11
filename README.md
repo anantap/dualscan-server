@@ -9,7 +9,7 @@ you pick frames for the scan queue, the raw 16-bit scans wait on the stick while
 a base edit (negative to positive, exposure, contrast, colour) live on the iPad.
 Exports (JPEG, 16-bit TIFF or the raw scan) are rendered at full size on the stick and
 download to the Files app: one file as it is, several as one zip. To put a single photo in
-Photos, open it from the export window and touch and hold it.
+Photos, tap "Save to Photos instead" on the Export tab and touch and hold it.
 
 ## Setting up the stick
 
@@ -53,12 +53,16 @@ the next. `?` shows the keys.
 | `V` | same correction as the previous frame |
 | `⌘C` `⌘V` | copy, paste the correction (to all selected frames) |
 | `⌘Z` `⇧⌘Z` | undo, redo, per frame |
-| `⌘E` | export the selected frames |
+| `⌘E` | the Export tab, and once there: export |
+| `↑` `↓` | pick a setting |
+| `+` `−` | change that setting; `0` puts it back to 0 |
+| `L` | Dial view: the settings without sliders |
 | `⇧⌘E` | eject |
 | `Esc` | close a window |
 
 The keys go by their place on a US keyboard. A C/M/Y/D step is about 1/10 stop (`CMY_STEP`, in both
-`converter.js` and `imaging.py`); one of contrast, blacks, whites or saturation is 2. What each
+`converter.js` and `imaging.py`); one of contrast, blacks, whites or saturation is 2, and one of
+temperature, tint or exposure is 5 (`SETTINGS` in `app.js`). What each
 key does is the `ACTIONS` table in `app.js`, so another input can call the same.
 
 ### Wi-Fi or Direct

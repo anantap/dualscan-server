@@ -102,6 +102,7 @@ class Controller:
         self.frames = self._strip(1)
         self.earlier = []                     # scanned frames of earlier strips
         self.exports = {}                     # id → Export, the last few
+        self.downloads = {}                   # id → [files sent, files], while they download
         self._load()
         self._clean_old_rolls()
 
@@ -131,6 +132,7 @@ class Controller:
                 "previewRunning": self.preview_running, "queueRunning": self.queue_running,
                 "pauseRequested": self.pause_requested, "active": self.active.number if self.active else None,
                 "message": self.message,
+                "downloads": self.downloads,
                 "diskFree": self._disk_free(),
                 "canShutDown": self.can_shut_down,
                 "network": self.network.to_json() if self.network else None,
@@ -358,6 +360,15 @@ class Controller:
         if fmt == "tiff":
             return imaging.tiff16(imaging.render(img, P, bits=16))
         return imaging.jpeg(imaging.render(img, P, bits=8), quality)
+
+    def downloading(self, e, sent):
+        """How far a download is, for the page; None when it is over."""
+        with self.lock:
+            if sent is None:
+                self.downloads.pop(e.id, None)
+            else:
+                self.downloads[e.id] = [sent, len(e.files)]
+            self.touch()
 
     def exported(self, e):
         """The whole download reached the iPad."""

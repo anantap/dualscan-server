@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Dual Scan">
-<meta name="theme-color" content="#121211">
+<meta name="theme-color" content="#000000">
 <title>Dual Scan</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -20,130 +20,95 @@
 <!-- Connecting: plug in, lamp, calibration, holder -->
 <div id="connect" class="screen" hidden>
   <div class="steps">
-    <div class="step" data-step="plug"><span class="num">1</span><div><div>Plug in the scanner and turn it on</div><div class="dim" id="plugDetail">Looking for a Dimage Scan Dual IV on USB</div></div></div>
-    <div class="step" data-step="warm"><span class="num">2</span><div><div>Warming up the lamp</div><div class="dim">Keep the film holder out for now</div></div><span class="big" id="warmClock"></span></div>
-    <div class="step" data-step="cal"><span class="num">3</span><div><div>Calibrate</div><div class="dim">Needs an empty scanner</div></div></div>
-    <div class="step" data-step="holder"><span class="num">4</span><div><div>Insert the film strip holder</div><div class="dim">Front door open to 35 mm, not all the way</div></div></div>
+    <div class="brand">Dual Scan</div>
+    <div class="step" data-step="plug"><i class="sq"></i><div><div>Plug in the scanner and turn it on</div><div class="dim" id="plugDetail">Looking for a Dimage Scan Dual IV on USB</div></div></div>
+    <div class="step" data-step="warm"><i class="sq"></i><div><div>Warm up the lamp</div><div class="dim">Keep the film holder out for now</div></div><span class="big" id="warmClock"></span></div>
+    <div class="step" data-step="cal"><i class="sq"></i><div><div>Calibrate</div><div class="dim">Needs an empty scanner</div></div></div>
+    <div class="step" data-step="holder"><i class="sq"></i><div><div>Insert the film strip holder</div><div class="dim">Front door open to 35 mm, not all the way</div></div></div>
+    <div class="dim" id="connectMessage"></div>
+    <div class="row">
+      <button id="retry" class="chip primary" hidden>Try again</button>
+      <button id="skipWarmup" class="chip" hidden>Skip the extra warm-up</button>
+      <button class="chip netOpen" hidden>Connection</button>
+    </div>
   </div>
-  <div class="row center">
-    <button id="skipWarmup" class="chip" hidden>Skip the extra warm-up</button>
-    <button id="retry" class="chip primary" hidden>Try again</button>
-    <button class="chip netOpen" hidden>Connection</button>
-  </div>
-  <div class="dim center" id="connectMessage"></div>
 </div>
 
 <!-- Ready, no holder yet -->
 <div id="insert" class="screen" hidden>
-  <div class="insert">
-    <svg viewBox="0 0 64 64" width="72" height="72" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="6" y="14" width="52" height="36" rx="3"/><rect x="14" y="22" width="16" height="20" rx="1"/><rect x="34" y="22" width="16" height="20" rx="1"/><path d="M10 18v2M16 18v2M22 18v2M28 18v2M34 18v2M40 18v2M46 18v2M52 18v2M10 44v2M16 44v2M22 44v2M28 44v2M34 44v2M40 44v2M46 44v2M52 44v2"/></svg>
-    <div class="l">Insert the film strip holder</div>
-    <div class="dim">Open the front door only to the 35 mm position. Fully open is for APS, and then the scanner ignores the holder.</div>
-    <div class="dim">The strip is previewed as soon as the holder is in.</div>
+  <div class="steps">
+    <div class="brand">Dual Scan</div>
+    <div class="step now"><i class="sq"></i><div><div>Insert the film strip holder</div><div class="dim">Open the front door only to the 35 mm position. Fully open is for APS, and then the scanner ignores the holder.</div></div></div>
+    <div class="step"><i class="sq"></i><div class="dim">The strip is previewed as soon as the holder is in.</div></div>
+    <div class="row"><button class="chip netOpen" hidden>Connection</button></div>
   </div>
-  <button class="chip netOpen" hidden>Connection</button>
 </div>
 
 <!-- Working -->
 <div id="work" hidden>
   <header>
-    <div class="brand"><span class="dots"><i></i><i></i><i></i><i></i></span>Dual Scan</div>
-    <input id="rollName" class="field" spellcheck="false" autocomplete="off" aria-label="Roll name">
-    <div class="seg" id="film">
-      <button data-v="color">Colour</button><button data-v="bw">B&amp;W</button><button data-v="slide">Slide</button>
-    </div>
+    <div class="cell brand">Dual Scan</div>
+    <label class="cell"><span class="lb">Roll</span><input id="rollName" spellcheck="false" autocomplete="off" aria-label="Roll name"></label>
+    <div class="cell"><span class="lb">Film</span><div class="opts" id="film"><button data-v="color">Colour</button><button data-v="bw">B&amp;W</button><button data-v="slide">Slide</button></div></div>
+    <div class="cell"><span class="lb" id="statusName"></span><span class="val" id="statusText"></span></div>
+    <button class="cell" id="dialCell" hidden><span class="lb">Dial view</span><span class="val">On</span></button>
     <div class="spacer"></div>
-    <div class="status"><div id="statusName"></div><div class="dim" id="statusText"></div></div>
-    <button id="reconnect" class="chip primary" hidden></button>
-    <button id="updateChip" class="chip primary" hidden>Update</button>
-    <button class="chip icon netOpen" title="Connection" aria-label="Connection" hidden><svg viewBox="0 0 24 24"><path d="M3 9.5a13 13 0 0 1 18 0M6.5 13a8 8 0 0 1 11 0M10 16.5a3 3 0 0 1 4 0"/><path d="M12 19.5h.01"/></svg></button>
-    <button id="newRoll" class="chip">New roll</button>
-    <button id="shutDown" class="chip icon" title="Turn the stick off" hidden><svg viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 7a8 8 0 1 0 11.4 0"/></svg></button>
+    <div class="row">
+      <button id="reconnect" class="chip primary" hidden></button>
+      <button id="updateChip" class="chip" hidden>Update</button>
+      <button class="chip icon" id="keysOpen" title="Help" aria-label="Help">?</button>
+      <button class="chip icon netOpen" title="Connection" aria-label="Connection" hidden><svg viewBox="0 0 24 24"><path d="M3 9.5a13 13 0 0 1 18 0M6.5 13a8 8 0 0 1 11 0M10 16.5a3 3 0 0 1 4 0"/><path d="M12 19.5h.01"/></svg></button>
+      <button id="newRoll" class="chip">New roll</button>
+      <button id="shutDown" class="chip icon" title="Turn the stick off" aria-label="Turn the stick off" hidden><svg viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 7a8 8 0 1 0 11.4 0"/></svg></button>
+    </div>
   </header>
 
-  <main>
-    <section id="stage">
-      <div id="canvasWrap">
-        <canvas id="canvas"></canvas>
-        <div id="stageEmpty" class="dim"></div>
-        <div id="stageLabel" class="pixel"></div>
-        <div id="pickHint" hidden></div>
-      </div>
-      <div id="correction" class="pixel" hidden></div>
-      <div id="tools">
-        <button class="chip icon" id="rotate" title="Rotate left"><svg viewBox="0 0 24 24"><path d="M4 9a8 8 0 1 1 1.5 7.5" /><path d="M4 4v5h5"/></svg></button>
-        <button class="chip" id="negative">Negative</button>
-        <button class="chip icon" id="keysOpen" title="Keyboard" aria-label="Keyboard shortcuts">?</button>
-        <div class="spacer"></div>
-        <div id="pill" hidden><span id="pillText"></span><span class="bar"><i id="pillBar"></i></span><button class="chip small" id="pillButton"></button></div>
-        <div class="dim pixel" id="detail"></div>
-      </div>
-    </section>
+  <section id="stage">
+    <div id="canvasWrap">
+      <canvas id="canvas"></canvas>
+      <div id="stageEmpty" class="dim"></div>
+      <div id="pickHint" hidden></div>
+    </div>
+  </section>
 
-    <aside id="side">
-      <div class="card">
-        <div class="cardkey">Scan</div>
-        <div class="seg" id="dpi"></div>
-        <label class="toggle"><span>Auto exposure</span><input type="checkbox" id="ae"><i></i></label>
-        <label class="toggle"><span>Autofocus<br><span class="dim">A few seconds per frame</span></span><input type="checkbox" id="af"><i></i></label>
-        <label class="toggle"><span>Multi-sample<br><span class="dim">Less noise, about 3× slower</span></span><input type="checkbox" id="ms"><i></i></label>
-        <div class="row">
-          <button class="chip wide" id="queueToggle">Add to queue</button>
-          <button class="chip" id="skipToggle">Skip</button>
-        </div>
-        <button class="chip primary wide tall" id="startQueue">Scan</button>
-      </div>
+  <div id="tools">
+    <div class="cell"><span class="lb">Frame</span><span class="val" id="stageLabel"></span></div>
+    <button class="cell" id="queueToggle"><span class="lb">Queue</span><span class="val">Add</span></button>
+    <button class="cell" id="skipToggle"><span class="lb">Frame</span><span class="val">Skip</span></button>
+    <button class="cell" id="rotate"><span class="lb">Turn</span><span class="val">Left</span></button>
+    <button class="cell" id="negative"><span class="lb">Show</span><span class="val">Negative</span></button>
+    <button class="cell" id="pickBase"><span class="lb">Pick</span><span class="val">Film base</span></button>
+    <button class="cell" id="resetBase" hidden><span class="lb">Film base</span><span class="val">Measured</span></button>
+    <button class="cell" id="pickGrey"><span class="lb">Pick</span><span class="val">Grey</span></button>
+    <button class="cell" id="copyAll"><span class="lb">Copy</span><span class="val">To all</span></button>
+    <button class="cell" id="resetEdit"><span class="lb">Edit</span><span class="val">Reset</span></button>
+  </div>
 
-      <div class="card">
-        <div class="row"><div class="cardkey">Edit</div><div class="spacer"></div><span class="dim" id="editTarget"></span></div>
-        <div id="cmyd"></div>
-        <div id="sliders"></div>
-        <div class="row">
-          <button class="chip" id="pickBase">Pick film base</button>
-          <button class="chip" id="pickGrey">Pick grey</button>
-        </div>
-        <div class="row">
-          <button class="chip" id="resetEdit">Reset</button>
-          <button class="chip" id="copyAll">Copy to all</button>
-          <button class="chip" id="resetBase" hidden>Measured base</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="cardkey">Export</div>
-        <div class="row wrapline" id="formats">
-          <label class="check"><input type="checkbox" value="jpeg" checked><span>JPEG</span></label>
-          <label class="check"><input type="checkbox" value="tiff"><span>16-bit TIFF</span></label>
-          <label class="check"><input type="checkbox" value="raw"><span>Raw scan</span></label>
-        </div>
-        <div class="seg small" id="size">
-          <button data-v="0">Full size</button><button data-v="3000">3000 px</button><button data-v="2000">2000 px</button>
-        </div>
-        <button class="chip primary wide tall" id="export">Export</button>
-        <button class="chip wide" id="exportRoll">Export whole roll</button>
-      </div>
-    </aside>
-  </main>
+  <aside id="side">
+    <div id="tabs" role="tablist"><button role="tab" data-v="edit"><i class="sq"></i>Edit</button><button role="tab" data-v="scan"><i class="sq"></i>Scan</button><button role="tab" data-v="export"><i class="sq"></i>Export</button></div>
+    <div class="pane" id="paneEdit"></div>
+    <div class="pane" id="paneScan">
+      <div class="opt"><span class="lb">Resolution, dpi</span><div class="opts" id="dpi"></div></div>
+      <div class="opt"><span class="lb">Auto exposure</span><div class="opts" id="ae"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
+      <div class="opt"><span class="lb">Autofocus, a few seconds per frame</span><div class="opts" id="af"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
+      <div class="opt"><span class="lb">Multi-sample, about 3× slower</span><div class="opts" id="ms"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
+    </div>
+    <div class="pane" id="paneExport">
+      <div class="opt"><span class="lb">Photos</span><div class="opts" id="scope"><button data-v="frame">This frame</button><button data-v="roll">Whole roll</button></div></div>
+      <div class="opt"><span class="lb">Format, one or more</span><div class="opts" id="formats"><button data-v="jpeg">JPEG</button><button data-v="tiff">TIFF 16</button><button data-v="raw">Raw</button></div></div>
+      <div class="opt"><span class="lb">Long side, px</span><div class="opts" id="size"><button data-v="0">Full</button><button data-v="3000">3000</button><button data-v="2000">2000</button></div></div>
+      <div class="opt"><span class="lb">Saves to Files as</span><span class="val" id="saveName"></span></div>
+      <button class="chip" id="toPhotos">Save to Photos instead</button>
+    </div>
+  </aside>
 
   <footer>
     <button class="chip" id="selectMode">Select</button>
     <div id="strip"></div>
-    <button class="chip icon" id="eject" title="Eject the film holder"><svg viewBox="0 0 24 24"><path d="M5 14h14L12 5z"/><path d="M5 19h14"/></svg></button>
+    <button class="chip icon" id="eject" title="Eject the film holder" aria-label="Eject the film holder"><svg viewBox="0 0 24 24"><path d="M5 14h14L12 5z"/><path d="M5 19h14"/></svg></button>
   </footer>
-</div>
 
-<div id="save" class="sheet" hidden>
-  <div class="card">
-    <div class="l" id="saveTitle"></div>
-    <div id="savePhotos"></div>
-    <div class="dim">Tap a photo to save just that one to Photos.</div>
-    <div class="dim" id="saveText"></div>
-    <div class="row">
-      <button class="chip" id="saveClose">Close</button>
-      <div class="spacer"></div>
-      <a class="chip primary" id="saveGo">Download</a>
-    </div>
-  </div>
+  <div id="cta"><button id="startQueue" class="main">Scan</button><a id="export" class="main" hidden>Export</a></div>
 </div>
 
 <div id="photo" class="sheet" hidden>
@@ -153,15 +118,20 @@
 
 <div id="keys" class="sheet" hidden>
   <div class="card">
-    <div class="row"><div class="l">Keyboard</div><div class="spacer"></div><button class="chip small" id="keysClose">Close</button></div>
+    <div class="row"><div class="opts l" id="helpTab"><button data-v="keys">Keyboard</button><button data-v="dial">Dial</button></div><div class="spacer"></div><button class="chip" id="keysClose">Close</button></div>
     <div id="keyList"></div>
+    <div id="dialHelp">
+      <svg viewBox="0 0 688 320" role="img" aria-label="The Ulanzi Dial and what its buttons do"><g><rect x="184" y="56" width="320" height="256" rx="20"/><rect x="208" y="72" width="80" height="20" rx="4"/><rect x="304" y="72" width="80" height="20" rx="4"/><rect x="400" y="72" width="80" height="20" rx="4"/><path d="M184 136h-8v48h8M184 208h-8v48h8"/><circle cx="344" cy="204" r="88"/><circle cx="344" cy="204" r="72"/><circle cx="316" cy="174" r="16"/></g><circle cx="344" cy="204" r="80" stroke-width="10" stroke-dasharray="1 4"/><path d="M248 72V32M344 72V32M440 72V32M176 160h-16M176 232h-16M432 176h88M372 220l68 28h80"/><g class="t"><text x="264" y="20" text-anchor="end">PREVIOUS FRAME</text><text x="344" y="20" text-anchor="middle">QUEUE</text><text x="424" y="20">NEXT FRAME</text><text x="152" y="164" text-anchor="end">PREVIOUS SETTING</text><text x="152" y="236" text-anchor="end">NEXT SETTING</text><text x="528" y="180">TURN, ONE STEP</text><text x="528" y="252">PRESS, BACK TO 0</text></g></svg>
+      <p class="dim">Dial view shows the settings without sliders. Until your Dial is connected, the keyboard stands in: ↑ ↓ pick a setting, + and − turn the knob, and 0 presses it.</p>
+      <button class="chip" id="dialToggle"></button>
+    </div>
   </div>
 </div>
 
 <div id="network" class="sheet" hidden>
   <div class="card">
-    <div class="row"><div class="l">Connection</div><div class="spacer"></div><button class="chip small" id="netClose">Close</button></div>
-    <div class="seg" id="netMode"><button data-v="wifi">Wi-Fi</button><button data-v="direct">Direct</button></div>
+    <div class="row"><div class="title">Connection</div><div class="spacer"></div><button class="chip" id="netClose">Close</button></div>
+    <div class="opts l" id="netMode"><button data-v="wifi">Wi-Fi</button><button data-v="direct">Direct</button></div>
     <div id="netText"></div>
     <div id="netError" class="warn" role="alert" hidden></div>
     <div id="netList"></div>
@@ -174,6 +144,6 @@
 </div>
 
 <div id="toast" hidden></div>
-<div id="updateBar" hidden><span id="updateText"></span><button id="updateBtn" class="chip small primary">Update</button></div>
+<div id="updateBar" hidden><span id="updateText"></span><button id="updateBtn" class="chip primary">Update</button></div>
 </body>
 </html>
