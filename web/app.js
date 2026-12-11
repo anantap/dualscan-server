@@ -760,7 +760,58 @@ function select(n) {
     selected = n;
   }
   showNegative = false;
+  zoomTo(1);
   update();
+}
+
+// ---------------------------------------------------------------- zoom
+
+const view = { z: 1, x: 0, y: 0 };  // how far the photo is enlarged, and moved from the middle
+function showZoom() {
+  const c = $('canvas'), w = $('canvasWrap');
+  // Its edges stay at or outside the edges of the window.
+  for (const [k, size, room] of [['x', c.offsetWidth, w.clientWidth], ['y', c.offsetHeight, w.clientHeight]]) {
+    const most = Math.max(0, (size * view.z - room) / 2);
+    view[k] = Math.max(-most, Math.min(most, view[k]));
+  }
+  c.style.transform = view.z === 1 ? '' : `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
+  w.classList.toggle('zoomed', view.z > 1);
+}
+/** Zooms to `z`, around a point given from the middle of the window. */
+function zoomTo(z, px = 0, py = 0) {
+  z = Math.max(1, Math.min(6, z));
+  if (z < 1.05) z = 1;
+  view.x = px - (px - view.x) * z / view.z;
+  view.y = py - (py - view.y) * z / view.z;
+  view.z = z;
+  showZoom();
+}
+function zoom(by) { zoomTo(view.z * 1.25 ** by); }
+
+function bindZoom() {
+  const wrap = $('canvasWrap'), fingers = new Map();
+  const middle = list => [list.reduce((s, p) => s + p.x, 0) / list.length, list.reduce((s, p) => s + p.y, 0) / list.length];
+  const apart = ([a, b]) => Math.hypot(a.x - b.x, a.y - b.y);
+  wrap.addEventListener('pointerdown', e => {
+    if (picking) return;
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    wrap.setPointerCapture(e.pointerId);
+  });
+  wrap.addEventListener('pointermove', e => {
+    if (!fingers.has(e.pointerId) || fingers.size > 2) return;
+    const was = [...fingers.values()], [ax, ay] = middle(was), gap = was.length === 2 ? apart(was) : 0;
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const now = [...fingers.values()], [bx, by] = middle(now);
+    view.x += bx - ax;
+    view.y += by - ay;
+    const r = wrap.getBoundingClientRect();
+    if (gap) zoomTo(view.z * apart(now) / gap, bx - r.left - r.width / 2, by - r.top - r.height / 2);
+    else if (view.z > 1) showZoom();
+  });
+  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, e => fingers.delete(e.pointerId));
+  // Two fingers on the photo are ours, not a scroll.
+  wrap.addEventListener('touchmove', e => { if (e.touches.length > 1 || view.z > 1) e.preventDefault(); }, { passive: false });
+  addEventListener('resize', showZoom);
 }
 
 function rotateBy(degrees) {
@@ -809,6 +860,7 @@ const ACTIONS = {
   turn: by => nudge(setting, by),                  // the Dial's knob, a click
   press: () => change(setting, () => 0),          // and the knob pressed
   dialView: () => setDialView(!dialView),
+  zoom,
   tab: setTab,
   next: () => step(1),
   previous: () => step(-1),
@@ -839,7 +891,7 @@ const KEYS = {
   'Cmd+Enter': ['scan'], 'Cmd+KeyC': ['copy'], 'Cmd+KeyV': ['paste'], 'Cmd+KeyZ': ['undo'], 'Cmd+Shift+KeyZ': ['redo'],
   'Cmd+KeyE': ['export'], 'Cmd+Shift+KeyE': ['eject'],
   ArrowUp: ['setting', -1], ArrowDown: ['setting', 1], Equal: ['turn', 1], 'Shift+Equal': ['turn', 1], Minus: ['turn', -1],
-  NumpadAdd: ['turn', 1], NumpadSubtract: ['turn', -1], Digit0: ['press'], KeyL: ['dialView'],
+  NumpadAdd: ['turn', 1], NumpadSubtract: ['turn', -1], Digit0: ['press'], KeyL: ['dialView'], KeyZ: ['zoom', 1], 'Shift+KeyZ': ['zoom', -1],
 };
 for (let n = 1; n <= 6; n++) KEYS['Digit' + n] = ['frame', n];
 // Top row up, the row below down; Shift is five steps at once.
@@ -850,7 +902,7 @@ for (const [up, down, key, by] of [['Q', 'A', 'cyan', 1], ['W', 'S', 'magenta', 
   KEYS['Shift+Key' + up] = ['nudge', key, 5 * by];
   KEYS['Shift+Key' + down] = ['nudge', key, -5 * by];
 }
-const REPEATS = ['nudge', 'setting', 'turn', 'next', 'previous', 'undo', 'redo'];      // while held down
+const REPEATS = ['zoom', 'nudge', 'setting', 'turn', 'next', 'previous', 'undo', 'redo'];      // while held down
 
 function onKey(e) {
   if (e.target.matches('input:not([type=range]):not([type=checkbox]), textarea') || e.isComposing) return;
@@ -879,7 +931,7 @@ const OVERVIEW = [
   ['Frames', [['←', '→', 'Previous, next'], ['1–6', 'Frame of this strip'], ['Return', 'Accept, next frame'], ['Space', 'In or out of the queue'],
     ['X', 'Skip'], ['[', ']', 'Turn left, right'], ['⌘Return', 'Scan, or pause'], ['⌘E', 'Export'], ['⇧⌘E', 'Eject']]],
   ['Edit', [['↑', '↓', 'Pick a setting'], ['+', '−', 'Change it'], ['0', 'Set it to 0'], ['V', 'Same as previous frame'], ['⌘C', '⌘V', 'Copy, paste'],
-    ['⌘Z', '⇧⌘Z', 'Undo, redo'], ['⌫', 'Reset the frame'], ['L', 'Dial view'], ['Esc', 'Close']]],
+    ['⌘Z', '⇧⌘Z', 'Undo, redo'], ['⌫', 'Reset the frame'], ['Z', '⇧Z', 'Zoom in, out'], ['L', 'Dial view'], ['Esc', 'Close']]],
 ];
 let helpPage = 'keys';
 function updateHelp() {
@@ -901,6 +953,7 @@ function bindKeys() {
 function bind() {
   buildSettings();
   bindSettings();
+  bindZoom();
   bindNetwork();
   bindKeys();
   $('skipWarmup').onclick = () => post('/api/warmup/skip');
