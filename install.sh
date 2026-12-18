@@ -36,7 +36,7 @@ apt-get update -q
 apt-get install -y -q --no-install-recommends \
   git ca-certificates curl build-essential autoconf autoconf-archive automake libtool pkg-config \
   gettext autopoint libusb-1.0-0-dev python3 python3-numpy python3-pil avahi-daemon sudo \
-  network-manager wpasupplicant dnsmasq-base nftables polkitd
+  network-manager wpasupplicant dnsmasq-base nftables polkitd bluez
 
 say "Getting Dual Scan"
 if [ -d "$SRC/.git" ]; then
@@ -55,13 +55,15 @@ id dualscan >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/
 mkdir -p "$DATA"
 chown dualscan:dualscan "$DATA"
 
-# The scanner on USB belongs to the dualscan user.
+# The scanner on USB, and a Ulanzi Dial on Bluetooth, belong to the dualscan user.
 cat > /etc/udev/rules.d/60-dualscan.rules <<'EOF'
 # Konica Minolta Dimage Scan Dual IV
 SUBSYSTEM=="usb", ATTRS{idVendor}=="132b", ATTRS{idProduct}=="000a", MODE="0660", GROUP="dualscan"
+# Ulanzi Dial D100H
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{id/vendor}=="fff1", ATTRS{id/product}=="0082", MODE="0660", GROUP="dualscan"
 EOF
 udevadm control --reload-rules
-udevadm trigger --subsystem-match=usb || true
+udevadm trigger --subsystem-match=usb --subsystem-match=input || true
 
 # Wi-Fi or Direct: the stick's own network, and the page may switch between them.
 [ -z "$DIRECT_PASSWORD" ] || "$SRC/scripts/direct-network.sh" "$DIRECT_PASSWORD"
@@ -88,14 +90,14 @@ EOF
 cat > /etc/systemd/system/dualscan.service <<EOF
 [Unit]
 Description=Dual Scan
-After=NetworkManager.service
+After=NetworkManager.service bluetooth.service
 
 [Service]
 User=dualscan
 Group=dualscan
 WorkingDirectory=$SRC/server
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/usr/bin/python3 -m dualscan --port 80 --data $DATA --sane $SANE --web $SRC/web --allow-shutdown --network --version-file /opt/dualscan/version
+ExecStart=/usr/bin/python3 -m dualscan --port 80 --data $DATA --sane $SANE --web $SRC/web --allow-shutdown --network --dial --version-file /opt/dualscan/version
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=always
 RestartSec=3

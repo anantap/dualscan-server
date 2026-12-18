@@ -1,6 +1,8 @@
 #!/bin/bash
-# Starts a virtual Debian 13 (2 GB of memory, like the stick) and runs network-linux.sh in it.
+# Starts a virtual Debian 13 (2 GB of memory, like the stick) and runs a script from tests/ in it.
+# Usage: vm.sh [network-linux.sh | bluetooth-linux.sh]
 set -euo pipefail
+SCRIPT=${1:-network-linux.sh}
 cd "$(dirname "$0")/.."
 W=$(mktemp -d)
 curl -fsSL -o "$W/disk.qcow2" https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2
@@ -23,7 +25,7 @@ vm 'mkdir -p /etc/NetworkManager/conf.d && printf "[keyfile]\nunmanaged-devices=
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends git curl sudo iw hostapd wpasupplicant ifupdown dhcpcd-base dnsmasq-base busybox linux-image-amd64 >/dev/null'
 git bundle create -q "$W/repo.bundle" HEAD
 vm 'cat > /root/repo.bundle' < "$W/repo.bundle"
-vm 'git clone -q /root/repo.bundle /root/dualscan && cd /root/dualscan && tests/network-linux.sh' || {
+vm 'git clone -q /root/repo.bundle /root/dualscan && cd /root/dualscan && tests/'"$SCRIPT" || {
   vm 'journalctl -u NetworkManager -u dualscan --no-pager | tail -150'
   exit 1
 }

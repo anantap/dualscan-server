@@ -43,11 +43,13 @@ async function post(path, body = {}) {
 }
 
 let events, heard = 0;
+const PAGE = Math.random().toString(36).slice(2);     // which open page this is: the Dial works on one
 function connect() {
   events?.close();
   heard = Date.now();
-  events = new EventSource('/api/events');
+  events = new EventSource('/api/events?page=' + PAGE);
   events.onmessage = e => { heard = Date.now(); onState(JSON.parse(e.data)); };
+  events.addEventListener('dial', e => { heard = Date.now(); for (const [action, ...args] of JSON.parse(e.data)) if (allowed(action)) run(action, ...args); });
   events.addEventListener('ping', () => { heard = Date.now(); });
   events.onerror = () => { $('statusText').textContent = 'Reconnecting to the stick…'; };
 }
@@ -112,6 +114,7 @@ function onState(s) {
   if (!selection.size && selected != null) selection.add(selected);
 
   update();
+  updateDial();
   if (first) renderAll();
 }
 
@@ -904,6 +907,12 @@ for (const [up, down, key, by] of [['Q', 'A', 'cyan', 1], ['W', 'S', 'magenta', 
 }
 const REPEATS = ['zoom', 'nudge', 'setting', 'turn', 'next', 'previous', 'undo', 'redo'];      // while held down
 
+/** Behind a dialog, and before there are pictures, only a few work. */
+function allowed(action) {
+  const open = document.querySelector('.sheet:not([hidden])');
+  return open ? action === 'close' || (action === 'help' && open.id === 'keys') : !$('work').hidden || action === 'help';
+}
+
 function onKey(e) {
   if (e.target.matches('input:not([type=range]):not([type=checkbox]), textarea') || e.isComposing) return;
   if (e.ctrlKey || e.altKey) return;
@@ -911,9 +920,7 @@ function onKey(e) {
   const found = e.key === '?' && !e.metaKey ? ['help'] : KEYS[combo];
   if (!found) return;
   const [action, ...args] = found;
-  const open = document.querySelector('.sheet:not([hidden])');
-  // Behind a dialog, and before there are pictures, only these work.
-  if (open ? action !== 'close' && !(action === 'help' && open.id === 'keys') : $('work').hidden && action !== 'help') return;
+  if (!allowed(action)) return;
   e.preventDefault();
   if (!e.repeat || REPEATS.includes(action)) run(action, ...args);
 }
@@ -939,6 +946,26 @@ function updateHelp() {
   $('keyList').hidden = helpPage !== 'keys';
   $('dialHelp').hidden = helpPage !== 'dial';
   $('dialToggle').textContent = dialView ? 'Back to sliders' : 'Use Dial view';
+  const d = S?.dial;
+  $('dialPair').hidden = !d || d.connected;
+  $('dialPair').disabled = !!d?.pairing;
+  $('dialPair').textContent = d?.pairing ? 'Looking for the Dial…' : d?.paired ? 'Pair again' : 'Pair the Dial';
+  $('dialText').textContent = d?.error && !d.pairing ? d.error
+    : d?.connected ? 'Connected. The iPad doesn’t notice the Dial, so set Auto-Lock to Never while you scan: Settings › Display & Brightness.'
+    : d?.paired ? 'Paired, but not connected. Turn the knob to wake it, and check that its switch is on the same channel.'
+    : d ? 'Slide the switch under the Dial to a channel you don’t use yet, 1, 2 or 3, then pair.'
+    : 'Dial view shows the settings without sliders. Without a Dial the keyboard stands in: ↑ ↓ pick a setting, + and − turn the knob, 0 presses it, and Z and Shift Z zoom.';
+}
+
+/** Dial view comes and goes with the Dial. You can still switch by hand in between. */
+function updateDial() {
+  const on = !!S.dial?.connected;
+  if (on !== (localStorage.dial === '1')) {
+    localStorage.dial = on ? '1' : '0';
+    if (on !== dialView) setDialView(on);
+    toast(on ? 'Ulanzi Dial connected. This is Dial view.' : 'Ulanzi Dial disconnected. Back to sliders.');
+  }
+  updateHelp();
 }
 function bindKeys() {
   $('keyList').innerHTML = OVERVIEW.map(([title, rows]) => `<div><span class="lb">${title}</span>` + rows.map(r =>
@@ -948,6 +975,9 @@ function bindKeys() {
   $('dialToggle').onclick = $('dialCell').onclick = () => run('dialView');
   $('keys').onclick = e => { if (e.target === $('keys')) run('help'); };
   document.addEventListener('keydown', onKey);
+  $('dialPair').onclick = () => post('/api/dial/pair').catch(e => toast(e.message));
+  // With two pages open, the Dial works on the one you touched last.
+  document.addEventListener('pointerdown', () => { if (S?.dial && S.dial.page !== PAGE) post('/api/dial/here', { page: PAGE }).catch(() => {}); }, true);
 }
 
 function bind() {
