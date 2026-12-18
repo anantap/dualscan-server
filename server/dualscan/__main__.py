@@ -18,6 +18,7 @@ def main():
     ap.add_argument("--simulate", action="store_true", help="a simulated Dual IV instead of the real one")
     ap.add_argument("--allow-shutdown", action="store_true", help="offer to turn the computer off (needs sudo for systemctl poweroff)")
     ap.add_argument("--network", action="store_true", help="switch between Wi-Fi and the stick's own network (needs NetworkManager)")
+    ap.add_argument("--dial", action="store_true", help="pair and read a Ulanzi Dial (Linux, needs BlueZ)")
     ap.add_argument("--version-file", help="the installed commit, written by install.sh; turns on updates from the iPad")
     ap.add_argument("--speed", type=float, default=1.0, help="simulator time factor (0.1 is ten times faster)")
     a = ap.parse_args()
@@ -40,15 +41,22 @@ def main():
         from .updater import Updater
         c.updater = Updater(c, a.version_file)
         c.updater.start()
+
+    def changed():
+        with c.lock:
+            c.touch()
     if a.simulate or a.network:
         from .network import Network, NetworkManager, SimulatedNetworkManager
-
-        def changed():
-            with c.lock:
-                c.touch()
         c.network = Network(SimulatedNetworkManager() if a.simulate else NetworkManager(),
                             os.path.join(a.data, "network.json"), in_use=lambda: c.requests > 0, changed=changed)
         c.network.start()
+    if a.simulate or a.dial:
+        from .dial import Bluetooth, Dial, SimulatedBluetooth
+        c.dial = Dial(Bluetooth() if a.dial else SimulatedBluetooth(), c.dial_action, changed)
+        if a.dial:
+            c.dial.start()
+        else:
+            threading.Thread(target=c.dial.run, daemon=True, name="dial").start()
     threading.Thread(target=c.run, daemon=True, name="scanner").start()
     print(f"Dual Scan on http://{a.host}:{a.port} · rolls in {a.data}", flush=True)
     serve(c, os.path.realpath(a.web), a.host, a.port)

@@ -8,6 +8,7 @@ import socket
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from .dial import DialError
 from .exports import disposition
 from .network import NetworkError
 from .scanner import ScannerError
@@ -107,6 +108,14 @@ def serve(controller, web_root, host, port):
                 return self._json(e.to_json())
             if path == "/api/network":
                 return self._network(b)
+            if path == "/api/dial/pair":
+                try:
+                    if not c.dial:
+                        raise DialError("The stick has no Bluetooth.")
+                    c.dial.ask_pair()
+                except DialError as err:
+                    return self._json({"error": str(err)}, 400)
+                return self._json({"ok": True})
             actions = {
                 "/api/queue": lambda: c.queue_frames(b.get("frames", []), b.get("on", True)),
                 "/api/skip": lambda: c.skip(b.get("frames", []), b.get("skipped", True)),
@@ -119,6 +128,7 @@ def serve(controller, web_root, host, port):
                 "/api/roll/new": lambda: c.new_roll(b.get("name")),
                 "/api/message/dismiss": self._dismiss,
                 "/api/shutdown": c.shut_down,
+                "/api/dial/here": lambda: c.page_touched(b.get("page")),
                 "/api/update/check": lambda: c.updater and threading.Thread(
                     target=c.updater.check, kwargs={"max_age": 600}, daemon=True).start(),
                 "/api/update": lambda: bool(c.updater) and c.updater.apply(),
@@ -200,7 +210,8 @@ def serve(controller, web_root, host, port):
             self.wfile.write(b"0\r\n\r\n")
 
         def _events(self):
-            """Server-sent events: the whole state whenever it changes."""
+            """Server-sent events: the whole state whenever it changes, and what the Dial does."""
+            page = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("page", [""])[0]
             if hasattr(socket, "TCP_USER_TIMEOUT"):     # notice an iPad that left within a minute
                 self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, 30000)
             self.send_response(200)
@@ -209,21 +220,29 @@ def serve(controller, web_root, host, port):
             self.send_header("Connection", "keep-alive")
             self.end_headers()
             seen = -1
+            stream = controller.page_opened(page)
             try:
                 while True:
                     with controller.lock:
-                        if controller.version == seen:
-                            controller.changed.wait(timeout=15)
+                        turns = []
+
+                        def news():
+                            turns.extend(controller.dial_turns(stream))
+                            return turns or controller.version != seen
+                        controller.changed.wait_for(news, timeout=15)
                         changed = controller.version != seen
                         seen = controller.version
+                    msg = b""
+                    if turns:
+                        msg += b"event: dial\ndata: " + json.dumps(turns).encode() + b"\n\n"
                     if changed:
-                        msg = b"data: " + json.dumps(controller.state()).encode() + b"\n\n"
-                    else:
-                        msg = b"event: ping\ndata:\n\n"
-                    self.wfile.write(msg)
+                        msg += b"data: " + json.dumps(controller.state()).encode() + b"\n\n"
+                    self.wfile.write(msg or b"event: ping\ndata:\n\n")
                     self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError, OSError):
+            except OSError:
                 return
+            finally:
+                controller.page_gone(stream)
 
         def _static(self, path):
             if path == "/":

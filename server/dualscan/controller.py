@@ -69,6 +69,12 @@ class Frame:
         }
 
 
+class Stream:
+    """One open page. A page that reconnects has two for a while."""
+    def __init__(self, page):
+        self.page = page
+
+
 class Controller:
     def __init__(self, make_scanner, data_root, find_scanner=None):
         self.make_scanner = make_scanner      # () -> scanner, or None while there is none
@@ -103,6 +109,8 @@ class Controller:
         self.earlier = []                     # scanned frames of earlier strips
         self.exports = {}                     # id → Export, the last few
         self.downloads = {}                   # id → [files sent, files], while they download
+        self.pages = []                       # the streams to open pages, the one that gets the Dial last
+        self.turns = []                       # what the Dial did that this page hasn't heard yet
         self._load()
         self._clean_old_rolls()
 
@@ -120,6 +128,7 @@ class Controller:
     def state(self):
         with self.lock:
             s = self.scanner
+            dial = self.dial.to_json() if self.dial else None
             return {
                 "version": self.version,
                 "scanner": {
@@ -136,6 +145,7 @@ class Controller:
                 "diskFree": self._disk_free(),
                 "canShutDown": self.can_shut_down,
                 "network": self.network.to_json() if self.network else None,
+                "dial": {**dial, "page": self.pages[-1].page if self.pages else None} if dial else None,
                 "update": self.updater.to_json() if self.updater else None,
                 "roll": {"name": self.roll_name, "film": self.film, "filmBase": self.film_base,
                          "baseSource": self.base_source, "settings": self.settings, "strip": self.strip_number},
@@ -152,6 +162,7 @@ class Controller:
     can_shut_down = False
     updater = None
     network = None
+    dial = None
     requests = 0                # being answered now, downloads and open pages included
 
     def shut_down(self):
@@ -169,6 +180,51 @@ class Controller:
             if f.number == number:
                 return f
         return None
+
+    # The Dial: one page gets its actions, or two iPads would both change the value
+
+    def dial_action(self, *action):
+        with self.lock:
+            if not self.pages:
+                return
+            last = self.turns[-1] if self.turns else None
+            if action[0] in ("turn", "zoom") and last and last[0] == action[0]:
+                last[1] += action[1]            # a quick turn is one message
+            else:
+                self.turns.append(list(action))
+            self.changed.notify_all()
+
+    def page_opened(self, page):
+        with self.lock:
+            stream = Stream(page)
+            self.pages.append(stream)
+            self._dial_moved()
+            return stream
+
+    def page_touched(self, page):
+        with self.lock:
+            for stream in [s for s in self.pages if s.page == page][-1:]:
+                self.pages.remove(stream)
+                self.pages.append(stream)
+                self._dial_moved()
+
+    def page_gone(self, stream):
+        with self.lock:
+            self.pages.remove(stream)
+            self._dial_moved()
+
+    def _dial_moved(self):
+        self.turns = []
+        if self.dial:
+            self.touch()
+
+    def dial_turns(self, stream):
+        """What the Dial did, for the page it works on."""
+        with self.lock:
+            if not self.turns or self.pages[-1] is not stream:
+                return []
+            turns, self.turns = self.turns, []
+            return turns
 
     # Commands from the iPad
 

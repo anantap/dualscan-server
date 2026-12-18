@@ -66,6 +66,22 @@ The keys go by their place on a US keyboard. A C/M/Y/D step is about 1/10 stop (
 temperature, tint or exposure is 5 (`SETTINGS` in `app.js`). What each
 key does is the `ACTIONS` table in `app.js`, so another input can call the same.
 
+### Ulanzi Dial
+
+A Ulanzi Dial D100H (over Bluetooth, to the stick) corrects without looking down. Slide the switch
+under it to a free channel and press Pair under `?` › Dial. Dial view then comes and goes with it.
+
+| Dial | |
+|---|---|
+| turn, press the knob | change the setting, put it back to 0 |
+| left side | previous, next setting; hold one and turn the knob to zoom |
+| right side | undo, redo; hold them to reset the frame, or take the previous frame's correction |
+| top left, top right | previous, next frame; hold top right to eject |
+| top middle | in or out of the scan queue; twice: scan |
+
+With two pages open it works on the one you touched last. The iPad doesn't count it as use, so set
+Auto-Lock to Never while you scan.
+
 ### Wi-Fi or Direct
 
 The Connection button switches between the two:
@@ -95,6 +111,7 @@ A stick installed before this feature needs `install.sh` run by hand once.
   - `imaging.py` writes TIFFs and renders exports,
   - `exports.py` names the downloads and zips them while they download,
   - `network.py` switches between Wi-Fi and Direct, through NetworkManager,
+  - `dial.py` pairs the Ulanzi Dial through BlueZ and turns its keys into the page's actions,
   - `web.py` serves the page, the API and a stream of state changes.
 - `web/` is the page. `converter.js` is the same negative conversion as the Mac app
   (and `imaging.py`); the iPad edits on a copy of about 2000 pixels and the stick renders

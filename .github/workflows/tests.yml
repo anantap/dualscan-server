@@ -27,3 +27,16 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
       - run: tests/vm.sh
+  dial:
+    # Pairing and reading a Dial made of software, with the real BlueZ, on a virtual Debian 13.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: |
+          sudo rm -f /etc/apt/sources.list.d/*microsoft*     # not needed, and now and then it's down
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+      - run: tests/vm.sh bluetooth-linux.sh
