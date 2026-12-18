@@ -56,6 +56,7 @@ the next. `?` shows the keys.
 | `⌘E` | the Export tab, and once there: export |
 | `↑` `↓` | pick a setting |
 | `+` `−` | change that setting; `0` puts it back to 0 |
+| `Z` `⇧Z` | zoom in, out (or pinch the photo, and drag it) |
 | `L` | Dial view: the settings without sliders |
 | `⇧⌘E` | eject |
 | `Esc` | close a window |
