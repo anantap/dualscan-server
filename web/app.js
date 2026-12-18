@@ -83,6 +83,7 @@ async function loadSource(f) {
 
 // ---------------------------------------------------------------- state
 
+/** The whole roll. What you see and correct is S.frames, the strip in the scanner. */
 function allFrames() { return S ? [...S.earlier, ...S.frames] : []; }
 function frame(n) { return allFrames().find(f => f.number === n); }
 function isScanned(f) { return f.phase === 'scanned' || f.phase === 'exported'; }
@@ -108,8 +109,13 @@ function onState(s) {
     const c = cache.get(f.number);
     if (c && c.rotation !== rotationOf(f)) makeDisplay(f.number);
   }
-  const numbers = new Set(allFrames().map(f => f.number));
-  if (selected == null || !numbers.has(selected)) selected = S.frames[0]?.number ?? null;
+  const numbers = new Set(S.frames.map(f => f.number));
+  if (selected == null || !numbers.has(selected)) {          // the next strip, or a new roll
+    selected = S.frames[0]?.number ?? null;
+    selectMode = showNegative = false;
+    picking = null;
+    zoomTo(1);
+  }
   selection = new Set([...selection].filter(n => numbers.has(n)));
   if (!selection.size && selected != null) selection.add(selected);
 
@@ -172,7 +178,8 @@ function drawStage(an) {
   const empty = $('stageEmpty');
   if (!c?.display) {
     canvas.hidden = true;
-    empty.textContent = !f ? '' : f.phase === 'previewing' ? 'Previewing…' : 'Not previewed yet';
+    empty.textContent = !f ? '' : f.phase === 'previewing' ? 'Previewing…'
+      : S.scanner.connection === 'ready' && !S.scanner.holderIn ? `Insert the ${S.earlier.length ? 'next ' : ''}strip` : 'Not previewed yet';
     return;
   }
   canvas.hidden = false;
@@ -463,27 +470,17 @@ function frameNote(f) {
   return { previewing: 'Reading', queued: 'Queue', scanning: `${Math.round(f.progress * 100)}%`, scanned: 'Done', exported: 'Saved' }[f.phase] || '';
 }
 
+/** The strip in the scanner. Earlier ones stay in the roll, for exports and the conversion, but aren't shown. */
 function updateStrip() {
-  const strip = $('strip');
-  const groups = [];
-  const byStrip = new Map();
-  for (const f of S.earlier) {
-    const k = Math.floor((f.number - 1) / 6) + 1;
-    if (!byStrip.has(k)) byStrip.set(k, []);
-    byStrip.get(k).push(f);
-  }
-  for (const [k, list] of byStrip) groups.push([`Strip ${k}`, list]);
-  groups.push([`Strip ${S.roll.strip}`, S.frames]);
-  const key = groups.map(([l, list]) => l + list.map(f => f.number).join(',')).join('|');
+  const strip = $('strip'), key = S.frames.map(f => f.number).join(',');
   if (strip.dataset.key !== key) {
-    strip.innerHTML = groups.map(([label, list]) =>
-      `<div class="stripsep">${label}</div>` + list.map(f =>
-        `<div class="thumb" data-n="${f.number}"><div class="pic"><canvas></canvas></div><div class="meta"><i class="sq"></i><span>${f.name}</span><span class="pm">±</span><span class="lb"></span></div></div>`).join('')).join('');
+    strip.innerHTML = S.frames.map(f =>
+      `<div class="thumb" data-n="${f.number}"><div class="pic"><canvas></canvas></div><div class="meta"><i class="sq"></i><span>${f.name}</span><span class="pm">±</span><span class="lb"></span></div></div>`).join('');
     strip.dataset.key = key;
-    strip.scrollLeft = [...strip.querySelectorAll('.stripsep')].pop().nextElementSibling.offsetLeft - strip.offsetLeft - 8;   // the strip in the scanner
+    strip.scrollLeft = 0;
     renderAll();
   }
-  for (const f of allFrames()) {
+  for (const f of S.frames) {
     const el = strip.querySelector(`.thumb[data-n="${f.number}"]`);
     if (!el) continue;
     el.classList.toggle('sel', f.number === selected);
@@ -690,7 +687,7 @@ function updateExport() {
   $('toPhotos').disabled = !ok || list.length !== 1;
   const going = ok && S.downloads?.[ready.id];
   if (going) setMain(b, ['Downloading', `${Math.min(going[0] + 1, going[1])} / ${going[1]}`], going[0] / going[1]);
-  else setMain(b, [!list.length ? 'Nothing scanned yet' : !loaded ? 'Loading the scans' : `Export ${list.length} photo${list.length > 1 ? 's' : ''}`]);
+  else setMain(b, [!list.length ? (scope === 'roll' ? 'Nothing scanned yet' : 'Not scanned yet') : !loaded ? 'Loading the scans' : `Export ${list.length} photo${list.length > 1 ? 's' : ''}`]);
 }
 
 async function prepare(key, list) {
@@ -839,7 +836,7 @@ function goTo(n) {
 }
 
 function step(by) {
-  const list = allFrames().map(f => f.number);
+  const list = S.frames.map(f => f.number);
   goTo(list[list.indexOf(selected) + by]);
 }
 
@@ -1037,8 +1034,8 @@ function bind() {
     const src = frame(selected);
     if (!src) return;
     const e = editOf(src);
-    for (const f of allFrames()) if (f !== src && cache.get(f.number)?.display) applyEdit(f, { ...e });
-    toast('This edit now applies to every frame.');
+    for (const f of S.frames) if (f !== src && cache.get(f.number)?.display) applyEdit(f, { ...e });
+    toast('This edit now applies to the whole strip.');
   };
   $('pickBase').onclick = () => { picking = picking === 'base' ? null : 'base'; update(); };
   $('pickGrey').onclick = () => { picking = picking === 'grey' ? null : 'grey'; update(); };
