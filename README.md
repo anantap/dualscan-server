@@ -132,3 +132,12 @@ python3 -m dualscan --simulate --data /tmp/rolls
 and open http://localhost:8080. `--speed 0.2` makes the simulated scanner five times faster.
 
 The tests run the same way, without the scanner: `python3 -m unittest discover tests`.
+
+## The online demo
+
+`demo/build.sh OUT` builds the page as static files that run without the stick, at
+https://ananta.work/dualscan. `demo/fake-stick.js` stands in for the stick in the browser: it
+answers the page's requests like `web.py` and `controller.py`, with the simulated Dual IV of
+`scanner.py`, so `web/` goes in unchanged. Exports are made in the browser from the 2000-pixel
+copy, and the network, the Dial, updates and turning off are left out. To refresh the demo,
+build it into the `dualscan` folder of the ananta-work repository and push that.
