@@ -132,9 +132,10 @@ header { grid-area: h; display: flex; align-items: center; gap: 8px; border-bott
 .set.sel { background: var(--text); color: #000; }
 .set.sel .val { color: #000; }
 .set.lit .val { color: var(--accent); transition: none; }
-#scale { flex: none; height: 64px; position: relative; overflow: hidden; touch-action: pan-y; cursor: ew-resize; border-bottom: 1px solid var(--line); -webkit-mask-image: linear-gradient(90deg, transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(90deg, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
+#scale { flex: none; height: 64px; position: relative; overflow: hidden; transition: height .35s var(--ease), opacity .35s var(--ease); touch-action: pan-y; cursor: ew-resize; border-bottom: 1px solid var(--line); -webkit-mask-image: linear-gradient(90deg, transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(90deg, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
 #scale::after { content: ""; position: absolute; left: 50%; bottom: 8px; width: 1px; height: 24px; background: var(--accent); }
-#scale .track { position: absolute; left: 50%; top: 0; bottom: 0; width: 0; transform: translateX(calc(var(--v) * -48px)); transition: transform .35s var(--ease); }
+#scale .track { position: absolute; left: 50%; top: 0; bottom: 0; width: 0; transform: translateX(calc(var(--v) * -48px + var(--d, 0px))); transition: transform .35s var(--ease); will-change: transform; }
+#scale.shut { height: 0 !important; opacity: 0; border-bottom-width: 0; }
 #scale span { position: absolute; top: 8px; transform: translateX(-50%); font: 13px/16px var(--pixel); color: var(--dim); transition: color .35s var(--ease); }
 #scale .at { color: var(--on); }
 #scale i { position: absolute; bottom: 8px; height: 16px; background: repeating-linear-gradient(90deg, var(--dim) 0 1px, transparent 1px 48px); }

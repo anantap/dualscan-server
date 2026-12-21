@@ -653,8 +653,13 @@ function placeScale() {
   const scale = $('scale'), pane = $('paneEdit');
   const row = pane.querySelector('.set.sel');
   if (phone.matches) { if (scale.parentElement !== $('adjustBar')) $('setName').after(scale); }
-  else if (row && row.nextElementSibling !== scale) row.after(scale);
-  scale.hidden = !phone.matches && (!scaleOpen || !row);
+  else if (row && row.nextElementSibling !== scale) {
+    // Moved under another setting: it opens there, rather than jumping.
+    row.after(scale);
+    scale.classList.add('shut');
+    scale.offsetHeight;
+  }
+  scale.classList.toggle('shut', !phone.matches && (!scaleOpen || !row));
   if (scale.dataset.key === setting) return;
   scale.dataset.key = setting;
   const s = settingOf(setting), a = minSteps(s), z = maxSteps(s);
@@ -696,7 +701,13 @@ function pickSetting(key) {
 
 function bindSettings() {
   const pane = $('paneEdit');
-  pane.addEventListener('click', e => { const row = e.target.closest('.set'); if (row) pickSetting(row.dataset.k); });
+  pane.addEventListener('click', e => {
+    const row = e.target.closest('.set');
+    // A phone's list of settings lies over the photo: picking one closes it, so you see the photo again.
+    if (phone.matches) { $('side').classList.remove('listing'); if (row) { setting = row.dataset.k; update(); } return; }
+    if (row) pickSetting(row.dataset.k);
+  });
+  $('side').addEventListener('click', e => { if (phone.matches && e.target === $('side')) $('side').classList.remove('listing'); });
   pane.addEventListener('dblclick', e => { const row = e.target.closest('.set'); if (row) change(row.dataset.k, () => 0); });
   // The scale moves with the finger, and the value is what comes under the line.
   let drag = null;
@@ -709,10 +720,18 @@ function bindSettings() {
   });
   addEventListener('pointermove', e => {
     if (!drag || e.pointerId !== drag.id) return;
-    const v = drag.from - Math.round((e.clientX - drag.x) / 48);
+    const dx = e.clientX - drag.x, s = settingOf(drag.key);
+    const v = Math.max(minSteps(s), Math.min(maxSteps(s), drag.from - Math.round(dx / 48)));
+    // The scale follows the finger exactly; the value is the tick under the line.
+    drag.el.style.setProperty('--d', `${Math.max(-24, Math.min(24, dx + (v - drag.from) * 48))}px`);
     if (v !== drag.last) { drag.last = v; change(drag.key, () => v, drag.group); }
   });
-  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => { drag?.el.classList.remove('dragging'); drag = null; });
+  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => {
+    if (!drag) return;
+    drag.el.classList.remove('dragging');
+    drag.el.style.setProperty('--d', '0px');    // settles on the tick
+    drag = null;
+  });
   addEventListener('resize', placeScale);
   phone.addEventListener('change', () => { mode = 'home'; update(); });
 
