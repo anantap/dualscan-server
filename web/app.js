@@ -582,12 +582,17 @@ function setDialView(on) {
 
 let lightUp = null;                 // the setting that just changed
 const litTimers = new Map();
+// A phone held upright edits like Snapseed: the photo stays in view, one setting at a time on the big scale.
+const phone = matchMedia('(max-width: 600px)');
 function buildSettings() {
   document.body.classList.toggle('dial', dialView);
+  document.body.classList.toggle('phone', phone.matches);
+  const row = s => `<div class="set" data-k="${s.key}" role="slider" aria-label="${s.label}" aria-valuemin="${minSteps(s)}" aria-valuemax="${maxSteps(s)}"><i class="sq"></i><span class="lb">${s.label}</span><div class="ruler"><i></i><i></i></div><b class="val"></b></div>`;
+  const scale = '<div id="scale"><div class="track"></div></div>';
+  if (phone.matches) { $('paneEdit').innerHTML = `<div id="setRow">${shownSettings().map(row).join('')}</div>` + scale; return; }
   const groups = [...new Set(SETTINGS.map(s => s.group))];
-  $('paneEdit').innerHTML = groups.map(g => `<div class="group"><span class="lb">${g}</span>` + shownSettings().filter(s => s.group === g).map(s =>
-    `<div class="set" data-k="${s.key}" role="slider" aria-label="${s.label}" aria-valuemin="${minSteps(s)}" aria-valuemax="${maxSteps(s)}"><i class="sq"></i><span class="lb">${s.label}</span><div class="ruler"><i></i><i></i></div><b class="val"></b></div>`).join('') + '</div>').join('') +
-    (dialView ? '<div id="scale"><div class="track"></div></div>' : '');
+  $('paneEdit').innerHTML = groups.map(g => `<div class="group"><span class="lb">${g}</span>` + shownSettings().filter(s => s.group === g).map(row).join('') + '</div>').join('') +
+    (dialView ? scale : '');
 }
 
 /** The big scale sits under its setting, or under both columns when the iPad is upright. */
@@ -595,7 +600,13 @@ function placeScale() {
   const scale = $('scale'), pane = $('paneEdit');
   if (!scale) return;
   const row = pane.querySelector('.set.sel');
-  if (getComputedStyle(pane).display === 'grid') { if (scale.parentElement !== pane) pane.append(scale); }
+  if (phone.matches) {
+    const list = $('setRow');
+    if (row && list.dataset.key !== setting) {
+      list.dataset.key = setting;
+      list.scrollTo({ left: row.offsetLeft - list.offsetLeft - (list.clientWidth - row.offsetWidth) / 2, behavior: 'smooth' });
+    }
+  } else if (getComputedStyle(pane).display === 'grid') { if (scale.parentElement !== pane) pane.append(scale); }
   else if (row && row.nextElementSibling !== scale) row.after(scale);
   if (scale.dataset.key === setting) return;
   scale.dataset.key = setting;
@@ -651,6 +662,7 @@ function bindSettings() {
   });
   for (const type of ['pointerup', 'pointercancel']) pane.addEventListener(type, () => { drag = null; });
   addEventListener('resize', placeScale);
+  phone.addEventListener('change', () => { buildSettings(); update(); });
 }
 
 // ---------------------------------------------------------------- export
