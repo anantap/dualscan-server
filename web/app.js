@@ -31,7 +31,10 @@ let selectMode = false;
 let showNegative = false;
 let picking = null;                 // 'base' | 'grey'
 let warmupEnd = 0;
-let tab = 'edit';                   // edit, scan, export
+let tab = 'edit';                   // edit, tools, scan, export: the right column
+let mode = 'home';                  // a phone held upright: home, edit, tools, scan or export
+let scaleOpen = true;               // the scale under the chosen setting
+let adjustStart = null;             // a phone's Adjust: the edits it started from, for ✕
 let dialView = localStorage.dialView === '1';
 let setting = 'cyan';               // the one the keys and the Dial change
 
@@ -49,7 +52,7 @@ function connect() {
   heard = Date.now();
   events = new EventSource('/api/events?page=' + PAGE);
   events.onmessage = e => { heard = Date.now(); onState(JSON.parse(e.data)); };
-  events.addEventListener('dial', e => { heard = Date.now(); for (const [action, ...args] of JSON.parse(e.data)) if (allowed(action)) run(action, ...args); });
+  events.addEventListener('dial', e => { heard = Date.now(); for (const [action, ...args] of JSON.parse(e.data)) if (allowed(action)) run(action, ...(action === 'main' ? ['dial'] : args)); });
   events.addEventListener('ping', () => { heard = Date.now(); });
   events.onerror = () => { $('statusText').textContent = 'Reconnecting to the stick…'; };
 }
@@ -354,10 +357,15 @@ setInterval(tickClock, 500);
 
 function updateWork() {
   const r = S.roll, sc = S.scanner;
+  const ph = phone.matches;
+  document.body.classList.toggle('phone', ph);
+  document.body.dataset.mode = ph ? mode : '';
+  // In a sheet the big button moves down to the bottom, over the tools and tabs it hides.
+  if (ph) $('work').style.setProperty('--below', `${$('quick').offsetHeight + $('nav').offsetHeight}px`);
   if (document.activeElement !== $('rollName')) $('rollName').value = r.name;
   setSeg($('film'), r.film);
-  $('statusName').textContent = sc.name || 'Scanner';
   $('statusText').textContent = statusText();
+  $('scannerName').textContent = sc.name || '';
   $('dialCell').hidden = !dialView;
   // Once there are pictures the connecting screen stays away, so its buttons live here.
   const failed = sc.connection === 'failed';
@@ -369,31 +377,37 @@ function updateWork() {
   $('shutDown').hidden = !S.canShutDown;
   $('shutDown').disabled = S.queueRunning;
 
-  // Under the photo: what you do to this frame
+  // What you do to this frame: the tools
   const f = frame(selected);
+  $('adjustFrame').textContent = f ? f.name : '';
   const sel = selectedFrames().filter(x => S.frames.includes(x));
-  const canQueue = sel.filter(x => x.phase === 'previewed' && !x.skipped), inQueue = sel.filter(x => x.phase === 'queued');
-  setCell('stageLabel', f ? f.name : '–');
-  setCell('queueToggle', inQueue.length && !canQueue.length ? 'Remove' : canQueue.length > 1 ? `Add ${canQueue.length}` : 'Add');
-  $('queueToggle').disabled = !canQueue.length && !inQueue.length;
   const skippable = sel.filter(x => !isScanned(x));
-  setCell('skipToggle', skippable.length && skippable.every(x => x.skipped) ? 'Unskip' : 'Skip');
+  setCell('skipToggle', skippable.length && skippable.every(x => x.skipped) ? 'Unskip' : 'Skip frame');
   $('skipToggle').disabled = !skippable.length;
   const shown = !!cache.get(selected)?.display;
   for (const id of ['rotate', 'negative', 'pickBase', 'pickGrey', 'copyAll', 'resetEdit']) $(id).disabled = !shown;
   $('negative').classList.toggle('on', showNegative);
   $('resetBase').hidden = r.baseSource === 'measured';
+  $('baseNote').textContent = r.baseSource === 'measured' ? 'Film base: measured from the roll. If the whole roll looks off, pick a clear piece of film with Film base.'
+    : 'Film base: picked by hand. Measure base goes back to measuring it from the roll.';
   $('pickBase').classList.toggle('on', picking === 'base');
   $('pickGrey').classList.toggle('on', picking === 'grey');
+  for (const b of document.querySelectorAll('[data-press]')) {
+    const t = $(b.dataset.press);
+    b.disabled = t.disabled;
+    b.classList.toggle('on', t.classList.contains('on'));
+  }
   $('canvasWrap').classList.toggle('picking', !!picking);
   $('pickHint').hidden = !picking;
   $('pickHint').textContent = picking === 'base' ? 'Tap bare, unexposed film' : 'Tap something that should be grey or white';
 
-  // The right column
-  setSeg($('tabs'), tab);
-  $('paneEdit').hidden = tab !== 'edit';
-  $('paneScan').hidden = tab !== 'scan';
-  $('paneExport').hidden = tab !== 'export';
+  // The right column, or on a phone the sheet
+  const pane = paneShown();
+  setSeg($('tabs'), pane);
+  $('paneEdit').hidden = pane !== 'edit' && !(ph && mode === 'edit');
+  $('paneTools').hidden = pane !== 'tools';
+  $('paneScan').hidden = pane !== 'scan';
+  $('paneExport').hidden = pane !== 'export';
   updateSettings(f);
   const dpi = $('dpi');
   if (dpi.dataset.list !== String(sc.resolutions)) {
@@ -404,7 +418,9 @@ function updateWork() {
   setSeg($('ae'), r.settings.autoExposure ? '1' : '0');
   setSeg($('af'), r.settings.autofocus ? '1' : '0');
   setSeg($('ms'), r.settings.multiSample ? '1' : '0');
-  updateScanButton();
+  const queued = S.frames.filter(x => x.phase === 'queued');
+  $('queueNote').textContent = queued.length ? `Queue: ${queued.map(x => x.name).join(' · ')}` : 'The queue is empty. Add frames with the big button.';
+  updateMain();
   updateExport();
 
   updateStrip();
@@ -417,34 +433,74 @@ let wasFailed = false;
 
 function setCell(id, text) { const el = $(id).querySelector('.val') || $(id); if (el.textContent !== text) el.textContent = text; }
 
-/** The main button, bottom right. `progress` (0...1) fills it up. */
-function setMain(el, words, progress = null) {
-  const html = words.map(w => `<span>${w}</span>`).join('');
+const DIAL_MARK = '<svg class="dialmark" viewBox="0 0 20 16" aria-hidden="true"><rect x="1" y="3" width="18" height="12" rx="3"/><path d="M5 1h2M13 1h2"/><path class="mid" d="M8.5 1h3"/></svg>';
+/** A big button. `progress` (0...1) fills it up; `dial` marks the one the Dial's middle button presses. */
+function setMain(el, words, progress = null, dial = false) {
+  const html = (dial ? DIAL_MARK : '') + words.filter(Boolean).map(w => `<span>${w}</span>`).join('');
   if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
   el.classList.toggle('busy', progress != null);
   el.style.setProperty('--p', `${Math.round((progress || 0) * 100)}%`);
 }
 
-function updateScanButton() {
-  const b = $('startQueue'), a = S.active != null ? frame(S.active) : null;
+/** What the big button, and the small one beside it, do now. It follows the frame on the stage. */
+function plan() {
+  const a = S.active != null ? frame(S.active) : null;
   const queued = S.frames.filter(f => f.phase === 'queued').length;
-  b.hidden = tab === 'export';
-  if (S.previewRunning) {
-    setMain(b, ['Reading', a ? `${a.position} / 6` : ''], a?.progress || 0);
-    b.disabled = true;
-  } else if (S.queueRunning) {
+  const sel = selectedFrames().filter(x => S.frames.includes(x) || isScanned(x));
+  const canQueue = sel.filter(x => x.phase === 'previewed' && !x.skipped && S.frames.includes(x));
+  const inQueue = sel.filter(x => x.phase === 'queued'), scanned = sel.filter(isScanned);
+  const name = list => list.length === 1 ? list[0].name : `${list.length}`;
+  const scanN = { words: [`Scan ${queued} frame${queued > 1 ? 's' : ''}`], act: 'start' };
+  const scanSmall = queued ? { text: `Scan ${queued}`, act: 'start' } : null;
+  if (S.previewRunning) return { main: { words: ['Reading', a ? `${a.position} / 6` : ''], progress: a?.progress || 0, disabled: true } };
+  if (S.queueRunning) {
     const done = S.frames.filter(isScanned).length;
-    setMain(b, [S.pauseRequested ? 'Pausing…' : 'Pause', a ? `${done + 1} / ${done + queued + 1}` : ''], a?.progress || 0);
-    b.disabled = S.pauseRequested;
-  } else {
-    setMain(b, [queued ? `Scan ${queued} frame${queued > 1 ? 's' : ''}` : 'Scan']);
-    b.disabled = !queued;
+    return { main: { words: [S.pauseRequested ? 'Pausing…' : 'Pause', a ? `${done + 1} of ${done + queued + 1}` : ''], progress: a?.progress || 0, disabled: S.pauseRequested, act: 'pause' } };
   }
+  if (canQueue.length) return { main: { words: [`Add ${name(canQueue)} to queue`], act: 'add', frames: canQueue }, second: scanSmall };
+  if (inQueue.length) return { main: scanN, second: { text: 'Remove', act: 'remove', frames: inQueue } };
+  if (scanned.length) return { main: { words: [`Export ${name(scanned)}`], act: 'export' }, second: scanSmall };
+  if (queued) return { main: scanN };
+  return { main: { words: ['Scan'], disabled: true } };
+}
+let planned = null;
+
+function updateMain() {
+  planned = plan();
+  const m = planned.main, b = $('mainBtn'), s2 = $('secondBtn');
+  const exporting = paneShown() === 'export';
+  b.hidden = exporting;
+  setMain(b, m.words, m.progress ?? null, !!S.dial?.connected);
+  b.disabled = !!m.disabled || !m.act;
+  s2.hidden = exporting || !planned.second;
+  if (planned.second) s2.textContent = planned.second.text;
+}
+
+function act(what, fromDial = false) {
+  if (!what?.act || what.disabled) return;
+  const frames = (what.frames || []).map(f => f.number);
+  ({
+    add: () => post('/api/queue', { frames, on: true }),
+    remove: () => post('/api/queue', { frames, on: false }),
+    start: () => post('/api/queue/start'),
+    pause: () => post('/api/queue/pause'),
+    // A download needs a tap on the screen: from the Dial, go on to the next frame instead.
+    export: () => fromDial ? step(1) : openPane('export'),
+  })[what.act]();
+}
+
+/** In or out of the queue, for the selected frames (Space). */
+function toggleQueue() {
+  const sel = selectedFrames().filter(f => S.frames.includes(f));
+  const add = sel.some(f => f.phase === 'previewed' && !f.skipped);
+  if (sel.length) post('/api/queue', { frames: sel.map(f => f.number), on: add });
 }
 
 function statusText() {
   const free = S.diskFree != null ? S.diskFree / 1e9 : null;
-  const text = statusWords();
+  const film = { color: 'Colour', bw: 'B&W', slide: 'Slide' }[S.roll.film] || '';
+  // A phone has room for less: the film type is in the Scan sheet, and "dpi" goes.
+  const text = (phone.matches ? [`${S.roll.settings.dpi}`, statusWords()] : [film, `${S.roll.settings.dpi} dpi`, statusWords()]).join(' · ');
   return free != null && free < 10 ? `${text} · ${free.toFixed(1)} GB free` : text;
 }
 
@@ -560,14 +616,16 @@ function change(key, to, group) {
     if (v !== was) { applyEdit(f, { [key]: s.def + v * s.step }, group); lightUp = key; }
   }
   if (shownSettings().includes(s)) setting = key;
-  tab = 'edit';
+  scaleOpen = true;
+  if (!phone.matches) tab = 'edit';
   update();
 }
 function nudge(key, by) { change(key, v => v + by, 'key ' + key); }
 function moveSetting(by) {
   const list = shownSettings().map(s => s.key);
   setting = list[(list.indexOf(setting) + by + list.length) % list.length];
-  tab = 'edit';
+  scaleOpen = true;
+  if (!phone.matches) tab = 'edit';
   update();
 }
 
@@ -586,28 +644,25 @@ const litTimers = new Map();
 const phone = matchMedia('(max-width: 600px)');
 function buildSettings() {
   document.body.classList.toggle('dial', dialView);
-  document.body.classList.toggle('phone', phone.matches);
-  const row = s => `<div class="set" data-k="${s.key}" role="slider" aria-label="${s.label}" aria-valuemin="${minSteps(s)}" aria-valuemax="${maxSteps(s)}"><i class="sq"></i><span class="lb">${s.label}</span><div class="ruler"><i></i><i></i></div><b class="val"></b></div>`;
-  const scale = '<div id="scale"><div class="track"></div></div>';
-  if (phone.matches) { $('paneEdit').innerHTML = `<div id="setRow">${shownSettings().map(row).join('')}</div>` + scale; return; }
+  $('scale')?.remove();
   const groups = [...new Set(SETTINGS.map(s => s.group))];
-  $('paneEdit').innerHTML = groups.map(g => `<div class="group"><span class="lb">${g}</span>` + shownSettings().filter(s => s.group === g).map(row).join('') + '</div>').join('') +
-    (dialView ? scale : '');
+  $('paneEdit').innerHTML = groups.map(g => `<div class="group"><span class="lb">${g}</span>` + shownSettings().filter(s => s.group === g).map(s =>
+    `<button class="set" data-k="${s.key}" role="slider" aria-label="${s.label}" aria-valuemin="${minSteps(s)}" aria-valuemax="${maxSteps(s)}"><span>${s.label}</span><b class="val"></b></button>`).join('') + '</div>').join('') +
+    '<div id="scale"><div class="track"></div></div>';
 }
 
-/** The big scale sits under its setting, or under both columns when the iPad is upright. */
+/** The scale opens under the chosen setting; on a phone it sits in the Adjust bar. */
 function placeScale() {
   const scale = $('scale'), pane = $('paneEdit');
-  if (!scale) return;
   const row = pane.querySelector('.set.sel');
-  if (phone.matches) {
-    const list = $('setRow');
-    if (row && list.dataset.key !== setting) {
-      list.dataset.key = setting;
-      list.scrollTo({ left: row.offsetLeft - list.offsetLeft - (list.clientWidth - row.offsetWidth) / 2, behavior: 'smooth' });
-    }
-  } else if (getComputedStyle(pane).display === 'grid') { if (scale.parentElement !== pane) pane.append(scale); }
-  else if (row && row.nextElementSibling !== scale) row.after(scale);
+  if (phone.matches) { if (scale.parentElement !== $('adjustBar')) $('setName').after(scale); }
+  else if (row && row.nextElementSibling !== scale) {
+    // Moved under another setting: it opens there, rather than jumping.
+    row.after(scale);
+    scale.classList.add('shut');
+    scale.offsetHeight;
+  }
+  scale.classList.toggle('shut', !phone.matches && (!scaleOpen || !row));
   if (scale.dataset.key === setting) return;
   scale.dataset.key = setting;
   const s = settingOf(setting), a = minSteps(s), z = maxSteps(s);
@@ -621,7 +676,6 @@ function updateSettings(f) {
   const e = f && cache.get(f.number)?.display ? editOf(f) : null;
   for (const row of document.querySelectorAll('.set')) {
     const s = settingOf(row.dataset.k), v = e ? stepsOf(s, e) : 0;
-    row.style.setProperty('--v', v);
     row.lastChild.textContent = e ? signed(v) : '–';
     row.setAttribute('aria-valuenow', v);
     row.classList.toggle('zero', !v);
@@ -633,36 +687,75 @@ function updateSettings(f) {
     }
   }
   lightUp = null;
+  const s = settingOf(setting), v = e ? stepsOf(s, e) : 0;
+  $('setName').children[1].textContent = s.label;
+  $('setName').lastChild.textContent = e ? signed(v) : '–';
   placeScale();
   const scale = $('scale');
-  if (scale) {
-    const v = e ? stepsOf(settingOf(setting), e) : 0;
-    scale.style.setProperty('--v', v);
-    for (const n of scale.querySelectorAll('span')) n.classList.toggle('at', +n.dataset.v === v);
-  }
+  scale.style.setProperty('--v', v);
+  for (const n of scale.querySelectorAll('span')) n.classList.toggle('at', +n.dataset.v === v);
+}
+
+function pickSetting(key) {
+  if (setting === key) scaleOpen = !scaleOpen;
+  else { setting = key; scaleOpen = true; }
+  update();
 }
 
 function bindSettings() {
   const pane = $('paneEdit');
-  pane.addEventListener('click', e => { const row = e.target.closest('.set'); if (row && setting !== row.dataset.k) { setting = row.dataset.k; update(); } });
-  pane.addEventListener('dblclick', e => { const row = e.target.closest('.set'); if (row && !e.target.closest('.ruler')) change(row.dataset.k, () => 0); });
-  // A scale moves with the finger, and the value is what comes under the line.
-  let drag = null;
-  pane.addEventListener('pointerdown', e => {
-    const el = e.target.closest('.ruler, #scale'), f = frame(selected);
-    if (!el || !f || !editTargets().length) return;
-    const key = el.id === 'scale' ? setting : el.parentElement.dataset.k;
-    drag = { key, x: e.clientX, from: stepsOf(settingOf(key), editOf(f)), px: el.id === 'scale' ? 48 : 8, id: e.pointerId, group: 'drag ' + Date.now() };
-    pane.setPointerCapture(e.pointerId);
+  pane.addEventListener('click', e => {
+    const row = e.target.closest('.set');
+    // A phone's list of settings lies over the photo: picking one closes it, so you see the photo again.
+    if (phone.matches) { $('side').classList.remove('listing'); if (row) { setting = row.dataset.k; update(); } return; }
+    if (row) pickSetting(row.dataset.k);
   });
-  pane.addEventListener('pointermove', e => {
+  $('side').addEventListener('click', e => { if (phone.matches && e.target === $('side')) $('side').classList.remove('listing'); });
+  pane.addEventListener('dblclick', e => { const row = e.target.closest('.set'); if (row) change(row.dataset.k, () => 0); });
+  // The scale moves with the finger, and the value is what comes under the line.
+  let drag = null;
+  addEventListener('pointerdown', e => {
+    const el = e.target.closest('#scale'), f = frame(selected);
+    if (!el || !f || !editTargets().length) return;
+    drag = { key: setting, x: e.clientX, from: stepsOf(settingOf(setting), editOf(f)), id: e.pointerId, group: 'drag ' + Date.now(), el };
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('dragging');
+  });
+  addEventListener('pointermove', e => {
     if (!drag || e.pointerId !== drag.id) return;
-    const v = drag.from - Math.round((e.clientX - drag.x) / drag.px);
+    const dx = e.clientX - drag.x, s = settingOf(drag.key);
+    const v = Math.max(minSteps(s), Math.min(maxSteps(s), drag.from - Math.round(dx / 48)));
+    // The scale follows the finger exactly; the value is the tick under the line.
+    drag.el.style.setProperty('--d', `${Math.max(-24, Math.min(24, dx + (v - drag.from) * 48))}px`);
     if (v !== drag.last) { drag.last = v; change(drag.key, () => v, drag.group); }
   });
-  for (const type of ['pointerup', 'pointercancel']) pane.addEventListener(type, () => { drag = null; });
+  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => {
+    if (!drag) return;
+    drag.el.classList.remove('dragging');
+    drag.el.style.setProperty('--d', '0px');    // settles on the tick
+    drag = null;
+  });
   addEventListener('resize', placeScale);
-  phone.addEventListener('change', () => { buildSettings(); update(); });
+  phone.addEventListener('change', () => { mode = 'home'; update(); });
+
+  // A phone's Adjust: swipe up or down on the photo for another setting, as in Snapseed.
+  let swipe = null;
+  const wrap = $('canvasWrap');
+  wrap.addEventListener('pointerdown', e => {
+    if (!phone.matches || mode !== 'edit' || picking || view.z > 1) return;
+    swipe = { id: e.pointerId, y: e.clientY, from: shownSettings().findIndex(s => s.key === setting), on: false };
+  });
+  wrap.addEventListener('pointermove', e => {
+    if (!swipe || e.pointerId !== swipe.id) return;
+    const dy = e.clientY - swipe.y;
+    if (!swipe.on && Math.abs(dy) < 12) return;
+    swipe.on = true;
+    $('side').classList.add('listing');
+    const list = shownSettings(), i = Math.max(0, Math.min(list.length - 1, swipe.from + Math.round(dy / 32)));
+    if (list[i].key !== setting) { setting = list[i].key; update(); }
+  });
+  for (const type of ['pointerup', 'pointercancel']) wrap.addEventListener(type, () => { if (swipe?.on) $('side').classList.remove('listing'); swipe = null; });
+  $('setName').onclick = () => $('side').classList.toggle('listing');
 }
 
 // ---------------------------------------------------------------- export
@@ -683,14 +776,14 @@ function exportKey(list) {
 
 function updateExport() {
   const list = exportList(), b = $('export'), n = selectedFrames().length;
-  b.hidden = tab !== 'export';
+  b.hidden = paneShown() !== 'export';
   $('scope').firstElementChild.textContent = n > 1 ? `${n} frames` : 'This frame';
   setSeg($('scope'), scope);
   setSeg($('size'), String(exportSize));
   for (const x of $('formats').children) x.classList.toggle('on', formats.has(x.dataset.v));
   // The download is an ordinary link, so it has to be there before the tap.
   const loaded = allFrames().every(f => !isScanned(f) || cache.get(f.number)?.version === f.sourceVersion);
-  const key = tab === 'export' && list.length && loaded ? exportKey(list) : null;
+  const key = paneShown() === 'export' && list.length && loaded ? exportKey(list) : null;
   if (key && key !== ready?.key && key !== preparing) {
     preparing = key;
     clearTimeout(prepareTimer);
@@ -721,9 +814,37 @@ async function prepare(key, list) {
   update();
 }
 
-function setTab(v) { tab = v; update(); }
+/** Which pane shows: the right column's tab, or on a phone the sheet that is open. */
+function paneShown() { return phone.matches ? (mode === 'home' ? null : mode) : tab; }
+function setTab(v) { if (phone.matches) setMode(v); else { tab = v; update(); } }
+function openPane(v) { setTab(v); }
+/** A phone: home, Adjust (edit), or a sheet (tools, scan, export). */
+function setMode(m) {
+  if (m === 'edit' && mode !== 'edit') adjustStart = new Map(editTargets().map(f => [f.number, editOf(f)]));
+  if (m === mode) return;
+  // The photo gets more or less room; it glides to its new size instead of jumping (FLIP).
+  const c = $('canvas'), from = c.getBoundingClientRect();
+  mode = m;
+  $('side').classList.remove('listing');
+  update();
+  const to = c.getBoundingClientRect();
+  if (from.width && to.width && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const k = from.width / to.width;
+    c.style.transition = 'none';
+    c.style.transformOrigin = '0 0';
+    c.style.transform = `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${k})`;
+    c.offsetHeight;
+    c.style.transition = 'transform .35s cubic-bezier(.2, .8, .2, 1)';
+    c.style.transform = '';
+    setTimeout(() => { c.style.transition = c.style.transformOrigin = ''; }, 400);
+  }
+}
+function cancelAdjust() {
+  for (const [n, e] of adjustStart || []) { const f = frame(n); if (f && JSON.stringify(editOf(f)) !== JSON.stringify(e)) applyEdit(f, { ...e, wb: [...e.wb] }); }
+  setMode('home');
+}
 function exportNow() {
-  if (tab !== 'export') return setTab('export');
+  if (paneShown() !== 'export') return openPane('export');
   if ($('export').href) $('export').click();
 }
 
@@ -881,9 +1002,11 @@ const ACTIONS = {
   previous: () => step(-1),
   accept: () => step(1),
   frame: n => goTo(S.frames[n - 1]?.number),
-  queue: () => press('queueToggle'),
+  queue: toggleQueue,
+  main: from => act(planned?.main, from === 'dial'),
+  second: () => act(planned?.second),
   skip: () => press('skipToggle'),
-  scan: () => { if (!$('startQueue').disabled) $('startQueue').click(); },
+  scan: () => { if (S.queueRunning) post('/api/queue/pause'); else if (S.frames.some(f => f.phase === 'queued')) post('/api/queue/start'); },
   eject: () => press('eject'),
   export: exportNow,
   reset: () => press('resetEdit'),
@@ -940,8 +1063,9 @@ function onKey(e) {
 /** Escape: the dialog on top closes, or picking stops. */
 function closeTop() {
   const open = [...document.querySelectorAll('.sheet:not([hidden])')].pop();
-  if (open) ({ keys: () => run('help'), photo: closePhoto, network: () => press('netClose') })[open.id]?.();
+  if (open) ({ keys: () => run('help'), photo: closePhoto, network: () => press('netClose'), more: () => { $('more').hidden = true; } })[open.id]?.();
   else if (picking) { picking = null; update(); }
+  else if (phone.matches && mode !== 'home') setMode('home');
 }
 
 const OVERVIEW = [
@@ -985,6 +1109,7 @@ function bindKeys() {
   $('keysOpen').onclick = $('keysClose').onclick = () => run('help');
   $('helpTab').onclick = e => { const v = e.target.dataset.v; if (v) { helpPage = v; updateHelp(); } };
   $('dialToggle').onclick = $('dialCell').onclick = () => run('dialView');
+  $('dialOpen').onclick = () => { $('more').hidden = true; run('help'); helpPage = 'dial'; updateHelp(); };
   $('keys').onclick = e => { if (e.target === $('keys')) run('help'); };
   document.addEventListener('keydown', onKey);
   $('dialPair').onclick = () => post('/api/dial/pair').catch(e => toast(e.message));
@@ -1004,6 +1129,18 @@ function bind() {
   $('rollName').onchange = () => post('/api/roll', { name: $('rollName').value });
   $('rollName').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
   $('film').onclick = e => { const v = e.target.dataset.v; if (v) { S.roll.film = v; post('/api/roll', { film: v }); renderAll(); update(); } };
+  $('undo').onclick = () => run('undo');
+  $('redo').onclick = () => run('redo');
+  $('moreOpen').onclick = () => { $('more').hidden = false; };
+  $('moreClose').onclick = () => { $('more').hidden = true; };
+  $('more').onclick = e => { if (e.target === $('more') || e.target.closest('.menu button')) $('more').hidden = e.target.closest('#dialOpen') ? true : e.target === $('more') || $('more').hidden; };
+  $('mainBtn').onclick = () => run('main');
+  $('secondBtn').onclick = () => run('second');
+  for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => setMode(b.dataset.mode);
+  for (const b of document.querySelectorAll('[data-press]')) b.onclick = () => press(b.dataset.press);
+  $('sheetClose').onclick = () => setMode('home');
+  $('adjustCancel').onclick = cancelAdjust;
+  $('adjustDone').onclick = () => setMode('home');
   $('updateChip').onclick = $('updateBtn').onclick = startUpdate;
   $('newRoll').onclick = () => {
     const scanned = allFrames().filter(isScanned);
@@ -1012,22 +1149,17 @@ function bind() {
       const warn = open ? `\n\n${open} ${open === 1 ? 'scan has' : 'scans have'} not been exported yet and will be lost.` : '';
       if (!confirm(`Start a new roll? The scans of this roll are deleted from the stick.${warn}`)) return;
     }
+    $('more').hidden = true;
     post('/api/roll/new').then(() => { cache.clear(); local.clear(); history.clear(); selected = null; selection.clear(); });
   };
   $('dpi').onclick = e => { const v = e.target.dataset.v; if (v) post('/api/roll', { settings: { dpi: +v } }); };
   $('ae').onclick = e => { const v = e.target.dataset.v; if (v) post('/api/roll', { settings: { autoExposure: v === '1' } }); };
   $('af').onclick = e => { const v = e.target.dataset.v; if (v) post('/api/roll', { settings: { autofocus: v === '1' } }); };
   $('ms').onclick = e => { const v = e.target.dataset.v; if (v) post('/api/roll', { settings: { multiSample: v === '1' } }); };
-  $('queueToggle').onclick = () => {
-    const sel = selectedFrames().filter(f => S.frames.includes(f));
-    const add = sel.some(f => f.phase === 'previewed' && !f.skipped);
-    post('/api/queue', { frames: sel.map(f => f.number), on: add });
-  };
   $('skipToggle').onclick = () => {
     const sel = selectedFrames().filter(f => !isScanned(f));
     post('/api/skip', { frames: sel.map(f => f.number), skipped: !sel.every(f => f.skipped) });
   };
-  $('startQueue').onclick = () => post(S.queueRunning ? '/api/queue/pause' : '/api/queue/start');
   $('eject').onclick = () => post('/api/eject');
   $('shutDown').onclick = () => {
     if (!confirm('Turn the stick off? Wait for its light to go out before you unplug it.')) return;

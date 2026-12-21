@@ -47,7 +47,7 @@ def dial(name):
 
 
 EXPECTED = [("turn", 1), ("turn", 1), ("turn", -1), ("press",), ("previous",), ("eject",), ("setting", -1),
-            ("zoom", 1), ("zoom", 1), ("zoom", -1), ("undo",), ("redo",), ("scan",)]
+            ("zoom", 1), ("zoom", 1), ("zoom", -1), ("undo",), ("redo",), ("main",), ("main",)]   # two quick presses are two presses now
 
 
 def use():

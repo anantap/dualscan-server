@@ -47,22 +47,20 @@
 <!-- Working -->
 <div id="work" hidden>
   <header>
-    <div class="cell brand">Dual Scan</div>
-    <label class="cell"><span class="lb">Roll</span><input id="rollName" spellcheck="false" autocomplete="off" aria-label="Roll name"></label>
-    <div class="cell"><span class="lb">Film</span><div class="opts" id="film"><button data-v="color">Colour</button><button data-v="bw">B&amp;W</button><button data-v="slide">Slide</button></div></div>
-    <div class="cell"><span class="lb" id="statusName"></span><span class="val" id="statusText"></span></div>
-    <button class="cell" id="dialCell" hidden><span class="lb">Dial view</span><span class="val">On</span></button>
-    <div class="spacer"></div>
-    <div class="row">
-      <button id="reconnect" class="chip primary" hidden></button>
-      <button id="updateChip" class="chip" hidden>Update</button>
-      <button class="chip icon" id="keysOpen" title="Help" aria-label="Help">?</button>
-      <button class="chip icon netOpen" title="Connection" aria-label="Connection" hidden><svg viewBox="0 0 24 24"><path d="M3 9.5a13 13 0 0 1 18 0M6.5 13a8 8 0 0 1 11 0M10 16.5a3 3 0 0 1 4 0"/><path d="M12 19.5h.01"/></svg></button>
-      <button id="newRoll" class="chip">New roll</button>
-      <button id="shutDown" class="chip icon" title="Turn the stick off" aria-label="Turn the stick off" hidden><svg viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 7a8 8 0 1 0 11.4 0"/></svg></button>
+    <div class="who">
+      <input id="rollName" spellcheck="false" autocomplete="off" aria-label="Roll name">
+      <span id="statusText"></span>
     </div>
+    <div class="title" id="adjustTitle"><i class="sq"></i>Adjust · <span id="adjustFrame"></span></div>
+    <div class="spacer"></div>
+    <button class="hint" id="dialCell" hidden title="Dial view: L"><svg class="dialmark" viewBox="0 0 20 16" aria-hidden="true"><rect x="1" y="3" width="18" height="12" rx="3"/><path d="M5 1h2M13 1h2"/><path class="mid" d="M8.5 1h3"/></svg>Dial</button>
+    <button id="reconnect" class="chip primary" hidden></button>
+    <button id="updateChip" class="chip" hidden>Update</button>
+    <button class="icon" id="undo" aria-label="Undo" title="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+    <button class="icon" id="redo" aria-label="Redo" title="Redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+    <button class="icon" id="keysOpen" title="Help" aria-label="Help">?</button>
+    <button class="icon" id="moreOpen" title="More" aria-label="More: new roll, connection, turn off"><svg viewBox="0 0 24 24" aria-hidden="true" class="dots"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
   </header>
-
   <section id="stage">
     <div id="canvasWrap">
       <canvas id="canvas"></canvas>
@@ -70,28 +68,47 @@
       <div id="pickHint" hidden></div>
     </div>
   </section>
-
-  <div id="tools">
-    <div class="cell"><span class="lb">Frame</span><span class="val" id="stageLabel"></span></div>
-    <button class="cell" id="queueToggle"><span class="lb">Queue</span><span class="val">Add</span></button>
-    <button class="cell" id="skipToggle"><span class="lb">Frame</span><span class="val">Skip</span></button>
-    <button class="cell" id="rotate"><span class="lb">Turn</span><span class="val">Left</span></button>
-    <button class="cell" id="negative"><span class="lb">Show</span><span class="val">Negative</span></button>
-    <button class="cell" id="pickBase"><span class="lb">Pick</span><span class="val">Film base</span></button>
-    <button class="cell" id="resetBase" hidden><span class="lb">Film base</span><span class="val">Measured</span></button>
-    <button class="cell" id="pickGrey"><span class="lb">Pick</span><span class="val">Grey</span></button>
-    <button class="cell" id="copyAll"><span class="lb">Copy</span><span class="val">To all</span></button>
-    <button class="cell" id="resetEdit"><span class="lb">Edit</span><span class="val">Reset</span></button>
+  <footer>
+    <button class="chip" id="selectMode">Select</button>
+    <div id="strip"></div>
+    <button class="chip icon" id="eject" title="Eject the film holder" aria-label="Eject the film holder"><svg viewBox="0 0 24 24"><path d="M5 14h14L12 5z"/><path d="M5 19h14"/></svg></button>
+  </footer>
+  <div id="cta">
+    <button id="mainBtn" class="main"></button>
+    <button id="secondBtn" class="chip second" hidden></button>
+    <a id="export" class="main" hidden>Export</a>
   </div>
-
+  <div id="quick">
+    <button class="tool" data-mode="edit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"/></svg><span>Adjust</span></button>
+    <button class="tool" data-press="pickBase"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM8 6v12M16 6v12M4 10h4M16 10h4"/></svg><span>Film base</span></button>
+    <button class="tool" data-press="pickGrey"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18"/></svg><span>Grey</span></button>
+    <button class="tool" data-press="rotate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M20 12a8 8 0 0 1-14 5.3"/></svg><span>Turn</span></button>
+    <button class="tool" data-press="negative"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 5l16 14"/></svg><span>Negative</span></button>
+  </div>
+  <nav id="nav"><button data-mode="scan">Scan</button><button data-mode="tools">Tools</button><button data-mode="export">Export</button></nav>
   <aside id="side">
-    <div id="tabs" role="tablist"><button role="tab" data-v="edit"><i class="sq"></i>Edit</button><button role="tab" data-v="scan"><i class="sq"></i>Scan</button><button role="tab" data-v="export"><i class="sq"></i>Export</button></div>
+    <div id="tabs" role="tablist"><button role="tab" data-v="edit"><i class="sq"></i>Adjust</button><button role="tab" data-v="tools"><i class="sq"></i>Tools</button><button role="tab" data-v="scan"><i class="sq"></i>Scan</button><button role="tab" data-v="export"><i class="sq"></i>Export</button><button class="icon" id="sheetClose" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button></div>
     <div class="pane" id="paneEdit"></div>
+    <div class="pane" id="paneTools">
+      <div class="toolgrid">
+        <button class="tool" id="pickBase"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM8 6v12M16 6v12M4 10h4M16 10h4"/></svg><span class="val">Film base</span></button>
+        <button class="tool" id="resetBase" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM8 12l3 3 5-6"/></svg><span class="val">Measure base</span></button>
+        <button class="tool" id="pickGrey"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18"/></svg><span class="val">Grey point</span></button>
+        <button class="tool" id="rotate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M20 12a8 8 0 0 1-14 5.3"/></svg><span class="val">Turn</span></button>
+        <button class="tool" id="negative"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 5l16 14"/></svg><span class="val">Negative</span></button>
+        <button class="tool" id="copyAll"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h12v12H8zM4 16V4h12"/></svg><span class="val">Copy to all</span></button>
+        <button class="tool" id="skipToggle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z"/></svg><span class="val">Skip frame</span></button>
+        <button class="tool" id="resetEdit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"/></svg><span class="val">Reset</span></button>
+      </div>
+      <p class="dim" id="baseNote"></p>
+    </div>
     <div class="pane" id="paneScan">
+      <div class="opt"><span class="lb">Film</span><div class="opts" id="film"><button data-v="color">Colour</button><button data-v="bw">B&amp;W</button><button data-v="slide">Slide</button></div></div>
       <div class="opt"><span class="lb">Resolution, dpi</span><div class="opts" id="dpi"></div></div>
       <div class="opt"><span class="lb">Auto exposure</span><div class="opts" id="ae"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
-      <div class="opt"><span class="lb">Autofocus, a few seconds per frame</span><div class="opts" id="af"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
+      <div class="opt"><span class="lb">Autofocus, a few seconds a frame</span><div class="opts" id="af"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
       <div class="opt"><span class="lb">Multi-sample, about 3× slower</span><div class="opts" id="ms"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
+      <p class="dim" id="queueNote"></p>
     </div>
     <div class="pane" id="paneExport">
       <div class="opt"><span class="lb">Photos</span><div class="opts" id="scope"><button data-v="frame">This frame</button><button data-v="roll">Whole roll</button></div></div>
@@ -101,16 +118,29 @@
       <button class="chip" id="toPhotos">Save to Photos instead</button>
     </div>
   </aside>
-
-  <footer>
-    <button class="chip" id="selectMode">Select</button>
-    <div id="strip"></div>
-    <button class="chip icon" id="eject" title="Eject the film holder" aria-label="Eject the film holder"><svg viewBox="0 0 24 24"><path d="M5 14h14L12 5z"/><path d="M5 19h14"/></svg></button>
-  </footer>
-
-  <div id="cta"><button id="startQueue" class="main">Scan</button><a id="export" class="main" hidden>Export</a></div>
+  <div id="adjustBar">
+    <button id="setName"><svg viewBox="0 0 16 20" aria-hidden="true"><path d="m3 7 5-4 5 4M3 13l5 4 5-4"/></svg><span></span><b class="val"></b></button>
+    <div class="row">
+      <button class="icon" id="adjustCancel" aria-label="Cancel: undo the changes made here"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+      <button class="tool" data-press="pickGrey"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18"/></svg><span>Pick grey</span></button>
+      <button class="tool" data-press="copyAll"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h12v12H8zM4 16V4h12"/></svg><span>Copy to all</span></button>
+      <button class="tool" data-press="resetEdit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"/></svg><span>Reset</span></button>
+      <button class="icon" id="adjustDone" aria-label="Done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12.5 5 5L20 6"/></svg></button>
+    </div>
+  </div>
 </div>
-
+<div id="more" class="sheet" hidden>
+  <div class="card">
+    <div class="row"><div class="title">Roll</div><div class="spacer"></div><button class="chip" id="moreClose">Close</button></div>
+    <div class="menu">
+      <button id="newRoll">New roll</button>
+      <button class="netOpen" hidden>Connection</button>
+      <button id="dialOpen">Ulanzi Dial</button>
+      <button id="shutDown" hidden>Turn the stick off</button>
+    </div>
+    <p class="dim" id="scannerName"></p>
+  </div>
+</div>
 <div id="photo" class="sheet" hidden>
   <img id="photoImg" alt="The exported photo">
   <div class="row"><span id="photoText"></span><button class="chip" id="photoClose">Close</button></div>
@@ -121,7 +151,7 @@
     <div class="row"><div class="opts l" id="helpTab"><button data-v="keys">Keyboard</button><button data-v="dial">Dial</button></div><div class="spacer"></div><button class="chip" id="keysClose">Close</button></div>
     <div id="keyList"></div>
     <div id="dialHelp">
-      <svg viewBox="0 0 560 360" role="img" aria-label="The Ulanzi Dial and what its buttons do"><g><rect x="170" y="90" width="220" height="186" rx="16"/><rect x="186" y="102" width="54" height="14" rx="3"/><rect x="253" y="102" width="54" height="14" rx="3"/><rect x="320" y="102" width="54" height="14" rx="3"/><path d="M170 146h-6v38h6M170 198h-6v38h6M390 146h6v38h-6M390 198h6v38h-6"/><circle cx="280" cy="194" r="62"/><circle cx="280" cy="194" r="50"/><circle cx="260" cy="172" r="11"/></g><circle cx="280" cy="194" r="56" stroke-width="8" stroke-dasharray="1 3"/><path d="M213 102V78L100 50M280 102V50M347 102V78L460 50M164 165h-12M164 217h-12M396 165h12M396 217h12M280 256v48"/><g class="t"><text x="100" y="36" text-anchor="middle">Previous frame</text><text x="280" y="18" text-anchor="middle">Queue</text><text x="280" y="38" text-anchor="middle" class="w">2× Scan</text><text x="460" y="16" text-anchor="middle">Next frame</text><text x="460" y="36" text-anchor="middle" class="w">Hold: eject</text><text x="144" y="170" text-anchor="end">Setting up</text><text x="144" y="222" text-anchor="end">Setting down</text><text x="416" y="160">Undo</text><text x="416" y="180" class="w">Hold: reset frame</text><text x="416" y="212">Redo</text><text x="416" y="232" class="w">Hold: same as last</text><text x="120" y="328" text-anchor="middle">Turn</text><text x="120" y="348" text-anchor="middle" class="w">Change value</text><text x="280" y="328" text-anchor="middle">Press</text><text x="280" y="348" text-anchor="middle" class="w">Back to 0</text><text x="440" y="328" text-anchor="middle">Hold left + turn</text><text x="440" y="348" text-anchor="middle" class="w">Zoom</text></g></svg>
+      <svg viewBox="0 0 560 360" role="img" aria-label="The Ulanzi Dial and what its buttons do"><g><rect x="170" y="90" width="220" height="186" rx="16"/><rect x="186" y="102" width="54" height="14" rx="3"/><rect x="253" y="102" width="54" height="14" rx="3"/><rect x="320" y="102" width="54" height="14" rx="3"/><path d="M170 146h-6v38h6M170 198h-6v38h6M390 146h6v38h-6M390 198h6v38h-6"/><circle cx="280" cy="194" r="62"/><circle cx="280" cy="194" r="50"/><circle cx="260" cy="172" r="11"/></g><circle cx="280" cy="194" r="56" stroke-width="8" stroke-dasharray="1 3"/><path d="M213 102V78L100 50M280 102V50M347 102V78L460 50M164 165h-12M164 217h-12M396 165h12M396 217h12M280 256v48"/><g class="t"><text x="100" y="36" text-anchor="middle">Previous frame</text><text x="280" y="18" text-anchor="middle">Big button</text><text x="280" y="38" text-anchor="middle" class="w">Hold: small one</text><text x="460" y="16" text-anchor="middle">Next frame</text><text x="460" y="36" text-anchor="middle" class="w">Hold: eject</text><text x="144" y="170" text-anchor="end">Setting up</text><text x="144" y="222" text-anchor="end">Setting down</text><text x="416" y="160">Undo</text><text x="416" y="180" class="w">Hold: reset frame</text><text x="416" y="212">Redo</text><text x="416" y="232" class="w">Hold: same as last</text><text x="120" y="328" text-anchor="middle">Turn</text><text x="120" y="348" text-anchor="middle" class="w">Change value</text><text x="280" y="328" text-anchor="middle">Press</text><text x="280" y="348" text-anchor="middle" class="w">Back to 0</text><text x="440" y="328" text-anchor="middle">Hold left + turn</text><text x="440" y="348" text-anchor="middle" class="w">Zoom</text></g></svg>
       <p class="dim" id="dialText" role="status"></p>
       <div class="row"><button class="chip primary" id="dialPair" hidden></button><button class="chip" id="dialToggle"></button></div>
     </div>

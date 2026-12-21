@@ -61,14 +61,15 @@ class Buttons(unittest.TestCase):
             self.up(name)
         self.check(("eject",), ("reset",), ("takePrevious",))
 
-    def test_the_middle_button_once_twice_three_times(self):
+    def test_the_middle_button_is_the_big_button_and_held_the_small_one(self):
         self.press("top middle")
         self.after(1)
         self.press("top middle"), self.after(0.06), self.press("top middle")
         self.after(1)
-        for _ in range(3):
-            self.press("top middle"), self.after(0.06)
-        self.check(("queue",), ("scan",), ("scan",), ("queue",))
+        self.down("top middle")
+        self.after(0.7)
+        self.up("top middle")
+        self.check(("main",), ("main",), ("main",), ("second",))
 
     def test_holding_a_left_button_zooms(self):
         for name in ("left upper", "left lower"):

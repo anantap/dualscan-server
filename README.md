@@ -77,7 +77,7 @@ under it to a free channel and press Pair under `?` › Dial. Dial view then com
 | left side | previous, next setting; hold one and turn the knob to zoom |
 | right side | undo, redo; hold them to reset the frame, or take the previous frame's correction |
 | top left, top right | previous, next frame; hold top right to eject |
-| top middle | in or out of the scan queue; twice: scan |
+| top middle | the big button under the photo (Add to queue, Scan, Pause); held: the small one beside it |
 
 With two pages open it works on the one you touched last. The iPad doesn't count it as use, so set
 Auto-Lock to Never while you scan.
