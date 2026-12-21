@@ -170,6 +170,8 @@ footer { grid-area: f; border-top: 1px solid var(--line); display: flex; align-i
 .thumb .lb { margin-left: auto; letter-spacing: .04em; }
 .stripsep { flex: none; writing-mode: vertical-rl; transform: rotate(180deg); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--off); text-align: right; border-right: 1px solid var(--line); padding: 0 2px; }
 .stripsep:first-child { display: none; }
+/* Select and Eject line up with the pictures, not with the pictures and their numbers */
+footer > .chip { margin-bottom: 24px; }
 #cta { grid-area: c; border-left: 1px solid var(--line); border-top: 1px solid var(--line); padding-left: 24px; display: flex; align-items: center; gap: 8px; min-width: 0; }
 #cta .main { flex: 1; min-width: 0; }
 #cta .main span { overflow: hidden; text-overflow: ellipsis; }
@@ -251,6 +253,7 @@ footer { grid-area: f; border-top: 1px solid var(--line); display: flex; align-i
   .opt { min-height: 64px; }
   .toolgrid .tool { height: 64px; }
   #strip { gap: 8px; }
+  footer > .chip { margin-bottom: 20px; }
   .thumb { width: 72px; gap: 4px; }
   .thumb .pic { height: 48px; }
   .thumb .meta { font-size: 14px; }
@@ -275,6 +278,7 @@ footer { grid-area: f; border-top: 1px solid var(--line); display: flex; align-i
   footer .chip { height: 40px; padding: 0 16px; }
   footer .chip.icon { width: 40px; padding: 0; }
   #strip { gap: 8px; }
+  footer > .chip { margin-bottom: 20px; }
   .thumb { width: 64px; gap: 4px; }
   .thumb .pic { height: 40px; }
   .thumb .meta { font-size: 14px; line-height: 16px; gap: 4px; }
