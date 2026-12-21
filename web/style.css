@@ -123,7 +123,7 @@ header { grid-area: h; display: flex; align-items: center; gap: 8px; border-bott
 .pane > p { margin: 16px 0 0; }
 .group > .lb { color: var(--off); height: 32px; padding-top: 12px; }
 .opt { min-height: 80px; display: flex; flex-direction: column; justify-content: center; gap: 8px; border-bottom: 1px solid var(--line); }
-#paneExport .chip { margin-top: 24px; align-self: flex-start; }
+#paneExport .chip { margin-top: 24px; align-self: stretch; }
 
 /* The settings: one line each; the chosen one is a white bar with the scale open under it */
 .set { width: 100%; height: 40px; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; margin-left: -8px; width: calc(100% + 8px); font-size: 16px; line-height: 24px; color: var(--dim); transition: background-color .35s var(--ease), color .35s var(--ease); }
