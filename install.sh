@@ -36,7 +36,7 @@ apt-get update -q
 apt-get install -y -q --no-install-recommends \
   git ca-certificates curl build-essential autoconf autoconf-archive automake libtool pkg-config \
   gettext autopoint libusb-1.0-0-dev python3 python3-numpy python3-pil avahi-daemon sudo \
-  network-manager wpasupplicant dnsmasq-base nftables polkitd bluez
+  network-manager wpasupplicant dnsmasq-base nftables polkitd bluez zram-tools
 
 say "Getting Dual Scan"
 if [ -d "$SRC/.git" ]; then
@@ -119,6 +119,19 @@ if [ -d /etc/NetworkManager/conf.d ]; then
   printf '[connection]\nwifi.powersave = 2\n' > /etc/NetworkManager/conf.d/dualscan-wifi.conf
   systemctl reload NetworkManager 2>/dev/null || true
 fi
+
+# The 2 GB of memory is soldered on. Compressed memory (zram) stretches it to about 3 GB when an
+# export needs more, without swapping to the eMMC, which is slow and wears out.
+cat > /etc/default/zramswap <<'EOF'
+# Written by Dual Scan's install.sh
+ALGO=zstd
+PERCENT=50
+PRIORITY=100
+EOF
+printf 'vm.swappiness = 100\nvm.page-cluster = 0\n' > /etc/sysctl.d/90-dualscan-zram.conf
+sysctl -q -p /etc/sysctl.d/90-dualscan-zram.conf || true
+systemctl enable -q zramswap
+systemctl restart zramswap || echo "No zram in this kernel; carrying on without it."
 
 systemctl daemon-reload
 systemctl enable -q dualscan

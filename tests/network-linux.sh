@@ -67,6 +67,8 @@ nmcli device
 ip -4 addr show dev "$STICK" | grep 192.168.77.
 sleep 12
 systemctl is-active dualscan avahi-daemon
+systemctl is-enabled zramswap
+grep -q '^ALGO=zstd' /etc/default/zramswap
 curl -fsS http://localhost/ | grep -q '<title>Dual Scan'
 curl -fsS http://localhost/api/state | python3 -c 'import json, sys; n = json.load(sys.stdin)["network"]; print(n); assert n["name"] == "Home"'
 systemctl stop dualscan

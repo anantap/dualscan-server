@@ -119,6 +119,8 @@ A stick installed before this feature needs `install.sh` run by hand once.
 - The stick only holds the roll you are working on, in `/var/lib/dualscan/<date> <roll>/`.
   Tapping New roll deletes the previous roll's files, so export what you want to keep first
   (until then you can export again). A roll left behind by a crash is cleared at start-up.
+- The stick's 2 GB of memory is soldered on. `install.sh` turns on zram, compressed memory that
+  stretches it to about 3 GB when an export needs more, instead of swapping to the eMMC.
 
 ## Trying it without the scanner
 
