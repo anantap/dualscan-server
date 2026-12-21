@@ -84,7 +84,7 @@ button:focus:not(:focus-visible), input:focus { outline: none; }
 /* Working: on an 8px grid. Photo and strip on the left; the right column has the tabs, the pane and the big button. */
 #work {
   position: fixed; inset: 0; display: grid; column-gap: 24px;
-  grid-template: 64px minmax(0, 1fr) 120px / minmax(0, 1fr) 344px;
+  grid-template: 64px minmax(0, 1fr) minmax(120px, auto) / minmax(0, 1fr) 344px;
   grid-template-areas: "h h" "p s" "f c";
   padding: env(safe-area-inset-top) max(24px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(24px, env(safe-area-inset-left));
 }
@@ -154,9 +154,10 @@ header { grid-area: h; display: flex; align-items: center; gap: 8px; border-bott
 
 /* The strip and the big button */
 footer { grid-area: f; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 16px; min-width: 0; }
-#strip { flex: 1; min-width: 0; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; scroll-behavior: smooth; padding: 2px; }
-.thumb { flex: none; width: 96px; display: flex; flex-direction: column; gap: 8px; cursor: pointer; }
-.thumb .pic { height: 64px; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; background: var(--press); transition: opacity .35s var(--ease); outline: 1px solid var(--line); outline-offset: -1px; }
+/* A holder takes six frames: the six of the strip in the scanner share the width; earlier strips scroll in from the left */
+#strip { flex: 1; min-width: 0; display: flex; gap: 16px; container-type: inline-size; overflow-x: auto; scrollbar-width: none; scroll-behavior: smooth; padding: 2px; }
+.thumb { flex: none; width: clamp(72px, calc((100cqw - 80px) / 6), 160px); display: flex; flex-direction: column; gap: 8px; cursor: pointer; }
+.thumb .pic { aspect-ratio: 3 / 2; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; background: var(--press); transition: opacity .35s var(--ease); outline: 1px solid var(--line); outline-offset: -1px; }
 .thumb .pic canvas { max-width: 100%; max-height: 100%; display: block; }
 .thumb.multi .pic { outline: 2px solid var(--on); }
 .thumb.skipped .pic { opacity: .35; }
@@ -249,6 +250,7 @@ footer { grid-area: f; border-top: 1px solid var(--line); display: flex; align-i
   #scale span { top: 4px; }
   .opt { min-height: 64px; }
   .toolgrid .tool { height: 64px; }
+  #strip { gap: 8px; }
   .thumb { width: 72px; gap: 4px; }
   .thumb .pic { height: 48px; }
   .thumb .meta { font-size: 14px; }
@@ -272,6 +274,7 @@ footer { grid-area: f; border-top: 1px solid var(--line); display: flex; align-i
   footer { border-top: 0; padding: 8px 0; gap: 8px; }
   footer .chip { height: 40px; padding: 0 16px; }
   footer .chip.icon { width: 40px; padding: 0; }
+  #strip { gap: 8px; }
   .thumb { width: 64px; gap: 4px; }
   .thumb .pic { height: 40px; }
   .thumb .meta { font-size: 14px; line-height: 16px; gap: 4px; }
