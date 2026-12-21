@@ -37,7 +37,7 @@ BUTTONS = {
     "right lower": (["redo"], ["takePrevious"]),
     "left upper": (["setting", -1], None),
     "left lower": (["setting", 1], None),
-    "top middle": (["queue"], None),            # pressed twice: scan
+    "top middle": (["main"], ["second"]),      # the page's big button; held: the small one beside it
 }
 KEYS = {PREVIOUS_SONG: "top left", PLAY_PAUSE: "top middle", NEXT_SONG: "top right", KEY_V: "left upper", KEY_C: "left lower"}
 
@@ -45,7 +45,6 @@ KEYS = {PREVIOUS_SONG: "top left", PLAY_PAUSE: "top middle", NEXT_SONG: "top rig
 class Gestures:
     """Keys in, actions out. `now` is in seconds, so the tests needn't wait."""
     hold = 0.6
-    double = 0.35
 
     def __init__(self, do):
         self.do = do
@@ -55,7 +54,6 @@ class Gestures:
         self.down = {}              # button → when it went down, or None once that press is used
         self.shift = set()
         self.z = None               # which of the two Z buttons is down
-        self.single = None          # when the middle button's first press becomes a single one
 
     def key(self, code, pressed, now):
         self.tick(now)
@@ -84,27 +82,17 @@ class Gestures:
         self.do("zoom" if held else "turn", by)
 
     def _press(self, button, now):
-        if button == "top middle" and self.single is not None:
-            self.single = None
-            self.do("scan")
-            self.down[button] = None
-        else:
-            self.down[button] = now
+        self.down[button] = now
 
     def _release(self, button, now):
         since = self.down.pop(button, None)
         if since is None:
             return
-        if button == "top middle":
-            self.single = now + self.double
-        elif BUTTONS[button][1] or not button.startswith("left") or now - since < self.hold:
+        if BUTTONS[button][1] or not button.startswith("left") or now - since < self.hold:
             self.do(*BUTTONS[button][0])
 
     def tick(self, now):
-        """Does what only time decides: a button held long enough, or no second press."""
-        if self.single is not None and now >= self.single:
-            self.single = None
-            self.do("queue")
+        """Does what only time decides: a button held long enough."""
         for button, since in self.down.items():
             if since is not None and BUTTONS[button][1] and now - since >= self.hold:
                 self.down[button] = None
@@ -113,8 +101,6 @@ class Gestures:
     def wait(self, now):
         """Seconds until tick has something to do, or None."""
         ends = [since + self.hold for b, since in self.down.items() if since is not None and BUTTONS[b][1]]
-        if self.single is not None:
-            ends.append(self.single)
         return max(0, min(ends) - now) if ends else None
 
 
