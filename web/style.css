@@ -275,7 +275,7 @@ footer { grid-area: f; border-top: 1px solid var(--line); display: flex; align-i
   .thumb { width: 64px; gap: 4px; }
   .thumb .pic { height: 40px; }
   .thumb .meta { font-size: 14px; line-height: 16px; gap: 4px; }
-  #cta { border: 0; padding: 0 0 8px; }
+  #cta { border: 0; padding: 0 0 8px; transition: transform .35s var(--ease); }
   .main, .second { height: 56px; border-radius: 28px; font-size: 18px; }
   #quick { grid-area: q; display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding: 8px 0; }
   #quick .tool { flex-direction: column; align-items: center; gap: 4px; width: 64px; font-size: 12px; line-height: 16px; color: var(--dim); }
@@ -287,11 +287,10 @@ footer { grid-area: f; border-top: 1px solid var(--line); display: flex; align-i
   #side { display: none; }
   #tabs [role=tab] { display: none; }
 
-  /* Sheets */
-  body:is([data-mode=scan], [data-mode=tools], [data-mode=export]) #work { grid-template-rows: 56px minmax(0, 1fr) auto auto; grid-template-areas: "h" "p" "s" "c"; }
-  body:is([data-mode=scan], [data-mode=tools], [data-mode=export]) :is(footer, #quick, #nav) { display: none; }
-  body:is([data-mode=scan], [data-mode=tools], [data-mode=export]) #side { display: flex; border: 0; padding: 0; border-top: 1px solid var(--line); margin-top: 8px; max-height: 60vh; }
-  body:is([data-mode=scan], [data-mode=tools], [data-mode=export]) #cta { padding-top: 16px; }
+  /* Sheets slide up over the bottom; the photo doesn't move. The big button stays at the bottom. */
+  body:is([data-mode=scan], [data-mode=tools], [data-mode=export]) :is(footer, #quick, #nav) { visibility: hidden; }
+  body:is([data-mode=scan], [data-mode=tools], [data-mode=export]) #side { display: flex; position: absolute; left: max(16px, env(safe-area-inset-left)); right: max(16px, env(safe-area-inset-right)); bottom: 0; z-index: 3; max-height: calc(100% - 160px); background: #000; border: 0; padding: 0 0 calc(72px + max(8px, env(safe-area-inset-bottom))); border-top: 1px solid var(--line); }
+  body:is([data-mode=scan], [data-mode=tools], [data-mode=export]) #cta { z-index: 4; transform: translateY(var(--below, 0px)); }
   #tabs { height: 48px; justify-content: flex-end; border: 0; position: absolute; right: 16px; }
   #sheetClose { display: grid; }
   #side { position: relative; }
@@ -303,15 +302,15 @@ footer { grid-area: f; border-top: 1px solid var(--line); display: flex; align-i
   #paneScan .opt:first-child, #paneExport .opt:first-child { padding-right: 56px; }
 
   /* What comes in below the photo slides up, rather than appearing */
-  body:is([data-mode=scan], [data-mode=tools], [data-mode=export]) #side, body[data-mode=edit] #adjustBar, body[data-mode=home] :is(footer, #cta, #quick, #nav) { animation: rise .35s var(--ease); }
+  body:is([data-mode=scan], [data-mode=tools], [data-mode=export]) #side, body[data-mode=edit] #adjustBar { animation: rise .35s var(--ease); }
   body[data-mode=edit] #side.listing { animation: fade .2s var(--ease); }
   header .icon { width: 36px; }
 
-  /* Adjust */
-  body[data-mode=edit] #work { grid-template-rows: 56px minmax(0, 1fr) auto; grid-template-areas: "h" "p" "a"; }
-  body[data-mode=edit] :is(footer, #cta, #quick, #nav, .who, #keysOpen, #moreOpen, #reconnect, #updateChip) { display: none; }
+  /* Adjust: the bar takes the place of what is under the photo, so the photo stays put */
+  body[data-mode=edit] :is(footer, #cta, #quick, #nav) { visibility: hidden; }
+  body[data-mode=edit] :is(.who, #keysOpen, #moreOpen, #reconnect, #updateChip) { display: none; }
   body[data-mode=edit] #adjustTitle { display: flex; flex: 1; font-size: 18px; line-height: 24px; }
-  body[data-mode=edit] #adjustBar { grid-area: a; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+  body[data-mode=edit] #adjustBar { position: absolute; left: max(16px, env(safe-area-inset-left)); right: max(16px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); z-index: 3; background: #000; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
   #setName { height: 56px; display: flex; align-items: center; gap: 8px; font-size: 16px; }
   #setName svg { width: 16px; height: 20px; fill: none; stroke: var(--dim); stroke-width: 1.4; }
   #setName .val { margin-left: auto; }

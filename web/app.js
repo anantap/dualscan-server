@@ -360,6 +360,8 @@ function updateWork() {
   const ph = phone.matches;
   document.body.classList.toggle('phone', ph);
   document.body.dataset.mode = ph ? mode : '';
+  // In a sheet the big button moves down to the bottom, over the tools and tabs it hides.
+  if (ph) $('work').style.setProperty('--below', `${$('quick').offsetHeight + $('nav').offsetHeight}px`);
   if (document.activeElement !== $('rollName')) $('rollName').value = r.name;
   setSeg($('film'), r.film);
   $('statusText').textContent = statusText();
