@@ -302,6 +302,11 @@ footer { grid-area: f; border-top: 1px solid var(--line); display: flex; align-i
   .toolgrid .tool .val { font-size: 12px; line-height: 16px; text-align: center; white-space: normal; }
   #paneScan .opt:first-child, #paneExport .opt:first-child { padding-right: 56px; }
 
+  /* What comes in below the photo slides up, rather than appearing */
+  body:is([data-mode=scan], [data-mode=tools], [data-mode=export]) #side, body[data-mode=edit] #adjustBar, body[data-mode=home] :is(footer, #cta, #quick, #nav) { animation: rise .35s var(--ease); }
+  body[data-mode=edit] #side.listing { animation: fade .2s var(--ease); }
+  header .icon { width: 36px; }
+
   /* Adjust */
   body[data-mode=edit] #work { grid-template-rows: 56px minmax(0, 1fr) auto; grid-template-areas: "h" "p" "a"; }
   body[data-mode=edit] :is(footer, #cta, #quick, #nav, .who, #keysOpen, #moreOpen, #reconnect, #updateChip) { display: none; }
@@ -332,4 +337,7 @@ footer { grid-area: f; border-top: 1px solid var(--line); display: flex; align-i
   #scale { height: 56px; }
 }
 
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+@keyframes fade { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }

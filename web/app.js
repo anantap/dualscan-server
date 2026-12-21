@@ -497,7 +497,8 @@ function toggleQueue() {
 function statusText() {
   const free = S.diskFree != null ? S.diskFree / 1e9 : null;
   const film = { color: 'Colour', bw: 'B&W', slide: 'Slide' }[S.roll.film] || '';
-  const text = [film, `${S.roll.settings.dpi} dpi`, statusWords()].join(' · ');
+  // A phone has room for less: the film type is in the Scan sheet, and "dpi" goes.
+  const text = (phone.matches ? [`${S.roll.settings.dpi}`, statusWords()] : [film, `${S.roll.settings.dpi} dpi`, statusWords()]).join(' · ');
   return free != null && free < 10 ? `${text} · ${free.toFixed(1)} GB free` : text;
 }
 
@@ -818,9 +819,23 @@ function openPane(v) { setTab(v); }
 /** A phone: home, Adjust (edit), or a sheet (tools, scan, export). */
 function setMode(m) {
   if (m === 'edit' && mode !== 'edit') adjustStart = new Map(editTargets().map(f => [f.number, editOf(f)]));
+  if (m === mode) return;
+  // The photo gets more or less room; it glides to its new size instead of jumping (FLIP).
+  const c = $('canvas'), from = c.getBoundingClientRect();
   mode = m;
   $('side').classList.remove('listing');
   update();
+  const to = c.getBoundingClientRect();
+  if (from.width && to.width && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const k = from.width / to.width;
+    c.style.transition = 'none';
+    c.style.transformOrigin = '0 0';
+    c.style.transform = `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${k})`;
+    c.offsetHeight;
+    c.style.transition = 'transform .35s cubic-bezier(.2, .8, .2, 1)';
+    c.style.transform = '';
+    setTimeout(() => { c.style.transition = c.style.transformOrigin = ''; }, 400);
+  }
 }
 function cancelAdjust() {
   for (const [n, e] of adjustStart || []) { const f = frame(n); if (f && JSON.stringify(editOf(f)) !== JSON.stringify(e)) applyEdit(f, { ...e, wb: [...e.wb] }); }
