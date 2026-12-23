@@ -13,6 +13,8 @@ Photos, tap "Save to Photos instead" on the Export tab and touch and hold it.
 
 ## Setting up the stick
 
+The whole way, from Windows on the stick to scanning to the NAS, step by step: [docs/INSTALL.md](docs/INSTALL.md). In short:
+
 1. Install Debian 13 on it (the netinst image, no desktop; tick "SSH server" if you like),
    with Wi-Fi on your home network.
 2. Log in and run:
