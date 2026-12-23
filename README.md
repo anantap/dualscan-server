@@ -117,8 +117,8 @@ On the Synology (DSM 6.2, Control Panel):
 1. **File Services › SMB:** turn SMB on. Under **Advanced Settings**, set the maximum SMB
    protocol to **SMB3**.
 2. **User:** make a user for the stick, for example `dualscan`, with **read/write** access to
-   the shared folder the scans go to, for example `photo`.
-3. Give the NAS a fixed address: a DHCP reservation in your router, for example `192.168.1.20`.
+   the shared folder the scans go to, for example `Scans`.
+3. Give the NAS a fixed address: a DHCP reservation in your router, for example `192.168.1.95`.
 
 On the stick, after `install.sh` (it installs `cifs-utils` and makes the `dualscan` user):
 
@@ -148,7 +148,7 @@ Add this as one line to `/etc/fstab` (`sudo nano /etc/fstab`), with your NAS's a
 shared folder:
 
 ```
-//192.168.1.20/photo  /mnt/nas  cifs  credentials=/etc/dualscan-nas.cred,vers=3.0,uid=dualscan,gid=dualscan,file_mode=0640,dir_mode=0750,iocharset=utf8,_netdev,nofail,x-systemd.automount,x-systemd.mount-timeout=20  0  0
+//192.168.1.95/Scans  /mnt/nas  cifs  credentials=/etc/dualscan-nas.cred,vers=3.0,uid=dualscan,gid=dualscan,file_mode=0640,dir_mode=0750,iocharset=utf8,_netdev,nofail,x-systemd.automount,x-systemd.mount-timeout=20  0  0
 ```
 
 - `x-systemd.automount` mounts the share the first time it's used and again after the NAS

@@ -96,11 +96,21 @@ Do this once the stick works. Until then, rolls stay on the stick, and the stick
 the roll you're working on.
 
 **On the Synology** (DSM 6.2, Control Panel):
-1. **File Services › SMB:** turn SMB on. Under **Advanced Settings**, set the maximum SMB
-   protocol to **SMB3**.
-2. **User:** make a user for the stick, for example `dualscan`, with **read/write** access to
-   the shared folder for the scans, for example `photo`.
-3. In your router, give the NAS a fixed address (a DHCP reservation), for example `192.168.1.20`.
+1. **File Services:** make sure SMB is on. DSM 6.2 already offers SMB3, its default maximum,
+   so if you can't find or change **Advanced Settings › Maximum SMB protocol**, leave it.
+2. **Shared Folder:** the folder for the scans, for example `Scans`. Its name goes in the
+   fstab line below, with the same capitals.
+3. **User:** make a user for the stick, for example `dualscan`, in the `users` group only,
+   with **Read/Write** on `Scans` and **No access** on the other shared folders.
+4. **A fixed address.** **Control Panel › Network › Network Interface** shows the NAS's
+   address, for example `192.168.1.95`. If it says **Static IP**, the NAS keeps that address
+   by itself. Either way, reserve it in the router too, so the router never gives it to
+   another device:
+   - Find the NAS's MAC address under **Info Center › Network**.
+   - On a Zyxel router (http://192.168.1.1), go to **☰ › Netwerkinstelling › Thuisnetwerk ›
+     Statische DHCP**. Add the MAC address with the NAS's IP address and switch it on. Other
+     routers call this a DHCP reservation or a static lease.
+   - A warning that the device must reconnect doesn't matter for a NAS with a static IP.
 
 **On the stick** (on its own screen, or over SSH, see below):
 
@@ -130,7 +140,7 @@ Open `/etc/fstab` with `sudo nano /etc/fstab` and add this at the bottom as **on
 with your NAS's address and shared folder:
 
 ```
-//192.168.1.20/photo  /mnt/nas  cifs  credentials=/etc/dualscan-nas.cred,vers=3.0,uid=dualscan,gid=dualscan,file_mode=0640,dir_mode=0750,iocharset=utf8,_netdev,nofail,x-systemd.automount,x-systemd.mount-timeout=20  0  0
+//192.168.1.95/Scans  /mnt/nas  cifs  credentials=/etc/dualscan-nas.cred,vers=3.0,uid=dualscan,gid=dualscan,file_mode=0640,dir_mode=0750,iocharset=utf8,_netdev,nofail,x-systemd.automount,x-systemd.mount-timeout=20  0  0
 ```
 
 Mount it, check it, and start Dual Scan with the NAS:
@@ -155,7 +165,7 @@ If something goes wrong:
 - **`mount error(13)` or "Permission denied":** the user name or password is wrong, or the
   user can't write to the shared folder.
 - **`ls /mnt/nas` hangs and then fails:** the NAS is off or the address is wrong. Try
-  `ping 192.168.1.20`.
+  `ping 192.168.1.95`.
 
 ## 7. Without a screen
 
