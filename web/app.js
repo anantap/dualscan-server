@@ -204,6 +204,117 @@ function update() {
   if (S.message) toast(S.message, () => post('/api/message/dismiss'));
   updateUpdate(screen);
   updateNetwork();
+  updateNas();
+}
+
+// ---------------------------------------------------------------- the NAS and the library
+
+/** Scans go to the NAS or nowhere, so a missing NAS is said loudly and stays said. */
+function updateNas() {
+  const n = S.nas, bar = $('nasBar');
+  $('libraryOpen').hidden = !n;
+  bar.hidden = !n || n.status === 'ok' || !n.status;
+  if (bar.hidden) return;
+  bar.classList.toggle('checking', n.status === 'checking');
+  $('nasText').textContent = n.status === 'checking' ? `Looking for the NAS at ${n.root}…`
+    : `${n.error || 'The NAS isn\'t reachable.'} Nothing is scanned until it's back; nothing is kept on the stick instead.`;
+}
+
+const lib = { folder: null, frames: [] };
+const libPic = (folder, file, size, v) =>
+  `/api/library/picture?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(file)}&size=${size}&v=${v}`;
+
+async function libGet(url) {
+  const r = await fetch(url);
+  const b = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(b.error || `The stick said ${r.status}.`);
+  return b;
+}
+
+function libEmpty(text) {
+  $('libEmpty').hidden = !text;
+  $('libEmpty').textContent = text || '';
+}
+
+async function openLibrary() {
+  $('more').hidden = true;
+  $('library').hidden = false;
+  lib.folder = null;
+  $('libTitle').textContent = 'Library';
+  $('libCount').textContent = '';
+  $('libFrames').replaceChildren();
+  libEmpty('Reading the NAS…');
+  try {
+    const { folders } = await libGet('/api/library');
+    if (lib.folder) return;
+    $('libCount').textContent = `${folders.length} roll${folders.length === 1 ? '' : 's'}`;
+    $('libGrid').replaceChildren(...folders.map(f => {
+      const b = document.createElement('button');
+      b.innerHTML = (f.cover ? `<img class="pic" loading="lazy" decoding="async" alt="">` : `<div class="pic"></div>`)
+        + `<span class="name"></span><span class="count">${f.count} frame${f.count === 1 ? '' : 's'}</span>`;
+      if (f.cover) b.querySelector('img').src = libPic(f.name, f.cover, 'thumb', f.v);
+      b.querySelector('.name').textContent = f.name;
+      b.onclick = () => openFolder(f.name);
+      return b;
+    }));
+    libEmpty(folders.length ? '' : 'No rolls on the NAS yet.');
+  } catch (err) {
+    $('libGrid').replaceChildren();
+    libEmpty(err.message);
+  }
+}
+
+async function openFolder(name) {
+  lib.folder = name;
+  $('libGrid').replaceChildren();
+  $('libTitle').textContent = name;
+  $('libCount').textContent = '';
+  libEmpty('Reading the folder…');
+  $('library').scrollTop = 0;
+  try {
+    const f = await libGet(`/api/library/folder?name=${encodeURIComponent(name)}`);
+    if (lib.folder !== name) return;
+    lib.frames = f.frames;
+    $('libCount').textContent = `${f.frames.length} frame${f.frames.length === 1 ? '' : 's'}`;
+    $('libFrames').replaceChildren(...f.frames.map((x, i) => {
+      const b = document.createElement('button');
+      b.innerHTML = `<img class="pic" loading="lazy" decoding="async" alt="">`;
+      b.querySelector('img').src = libPic(name, x.name, 'large', x.large);
+      b.querySelector('img').alt = x.name;
+      b.onclick = () => openViewer(i);
+      return b;
+    }));
+    libEmpty(f.frames.length ? '' : 'No frames in this folder.');
+  } catch (err) {
+    libEmpty(err.message);
+  }
+}
+
+function openViewer(i) {
+  lib.at = (i + lib.frames.length) % lib.frames.length;
+  const x = lib.frames[lib.at];
+  $('viewerImg').src = libPic(lib.folder, x.name, 'large', x.large);
+  $('viewerText').textContent = `${x.name} · ${lib.at + 1} / ${lib.frames.length}`;
+  $('viewer').hidden = false;
+}
+
+function libraryBack() {
+  if (!$('viewer').hidden) { $('viewer').hidden = true; return true; }
+  if ($('library').hidden) return false;
+  if (lib.folder) { openLibrary(); return true; }
+  $('library').hidden = true;
+  $('libFrames').replaceChildren();
+  return true;
+}
+
+function libraryKeys(e) {
+  if ($('library').hidden) return false;
+  if (e.key === 'Escape' || (e.key === 'Backspace' && $('viewer').hidden)) { libraryBack(); }
+  else if (!$('viewer').hidden && (e.key === 'ArrowRight' || e.key === ' ')) openViewer(lib.at + 1);
+  else if (!$('viewer').hidden && e.key === 'ArrowLeft') openViewer(lib.at - 1);
+  else return true;      // the library is in front: the editor's keys stay off
+  e.preventDefault();
+  return true;
 }
 
 // ---------------------------------------------------------------- Wi-Fi or Direct
@@ -450,8 +561,9 @@ function plan() {
   const canQueue = sel.filter(x => x.phase === 'previewed' && !x.skipped && S.frames.includes(x));
   const inQueue = sel.filter(x => x.phase === 'queued'), scanned = sel.filter(isScanned);
   const name = list => list.length === 1 ? list[0].name : `${list.length}`;
-  const scanN = { words: [`Scan ${queued} frame${queued > 1 ? 's' : ''}`], act: 'start' };
-  const scanSmall = queued ? { text: `Scan ${queued}`, act: 'start' } : null;
+  const noNas = S.nas && S.nas.status !== 'ok';         // scans would have nowhere to go
+  const scanN = { words: [noNas ? 'No NAS' : `Scan ${queued} frame${queued > 1 ? 's' : ''}`], act: 'start', disabled: noNas };
+  const scanSmall = queued && !noNas ? { text: `Scan ${queued}`, act: 'start' } : null;
   if (S.previewRunning) return { main: { words: ['Reading', a ? `${a.position} / 6` : ''], progress: a?.progress || 0, disabled: true } };
   if (S.queueRunning) {
     const done = S.frames.filter(isScanned).length;
@@ -1049,6 +1161,7 @@ function allowed(action) {
 }
 
 function onKey(e) {
+  if (libraryKeys(e)) return;
   if (e.target.matches('input:not([type=range]):not([type=checkbox]), textarea') || e.isComposing) return;
   if (e.ctrlKey || e.altKey) return;
   const combo = (e.metaKey ? 'Cmd+' : '') + (e.shiftKey ? 'Shift+' : '') + e.code.replace('NumpadEnter', 'Enter');
@@ -1132,6 +1245,17 @@ function bind() {
   $('undo').onclick = () => run('undo');
   $('redo').onclick = () => run('redo');
   $('moreOpen').onclick = () => { $('more').hidden = false; };
+  $('libraryOpen').onclick = openLibrary;
+  $('libBack').onclick = libraryBack;
+  $('nasRetry').onclick = () => post('/api/nas/retry');
+  let swipe = null;
+  $('viewer').onpointerdown = e => { swipe = e.clientX; };
+  $('viewer').onpointerup = e => {
+    const dx = swipe == null ? 0 : e.clientX - swipe;
+    swipe = null;
+    if (Math.abs(dx) > 40) openViewer(lib.at + (dx < 0 ? 1 : -1));
+    else $('viewer').hidden = true;
+  };
   $('moreClose').onclick = () => { $('more').hidden = true; };
   $('more').onclick = e => { if (e.target === $('more') || e.target.closest('.menu button')) $('more').hidden = e.target.closest('#dialOpen') ? true : e.target === $('more') || $('more').hidden; };
   $('mainBtn').onclick = () => run('main');

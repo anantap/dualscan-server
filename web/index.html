@@ -134,6 +134,7 @@
     <div class="row"><div class="title">Roll</div><div class="spacer"></div><button class="chip" id="moreClose">Close</button></div>
     <div class="menu">
       <button id="newRoll">New roll</button>
+      <button id="libraryOpen" hidden>Library</button>
       <button class="netOpen" hidden>Connection</button>
       <button id="dialOpen">Ulanzi Dial</button>
       <button id="shutDown" hidden>Turn the stick off</button>
@@ -172,6 +173,23 @@
     <div class="row"><button class="chip" id="netBack">Back</button><div class="spacer"></div><button class="chip primary" id="netGo"></button></div>
   </div>
 </div>
+
+<!-- The archive on the NAS -->
+<div id="library" hidden>
+  <div class="libbar">
+    <button class="icon" id="libBack" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg></button>
+    <div class="libtitle" id="libTitle">Library</div>
+    <span class="dim" id="libCount"></span>
+  </div>
+  <div id="libGrid"></div>
+  <div id="libFrames"></div>
+  <p id="libEmpty" class="dim" hidden></p>
+</div>
+<div id="viewer" hidden>
+  <img id="viewerImg" alt="">
+  <span id="viewerText"></span>
+</div>
+<div id="nasBar" hidden role="alert"><b>NAS</b><span id="nasText"></span><button id="nasRetry" class="chip primary">Try again</button></div>
 
 <div id="toast" hidden></div>
 <div id="updateBar" hidden><span id="updateText"></span><button id="updateBtn" class="chip primary">Update</button></div>

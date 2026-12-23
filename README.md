@@ -101,6 +101,89 @@ every six hours, and the page then shows an Update button (not while it scans). 
 fetches the new version, runs `install.sh` again and restarts; the page reloads by itself.
 A stick installed before this feature needs `install.sh` run by hand once.
 
+## Scanning to a NAS
+
+With a NAS share mounted at `/mnt/nas`, every roll gets its own folder on the NAS when it
+starts, `YYYY-MM-DD_<roll name>` (`_2`, `_3`, … if you start two rolls with the same name on
+one day), and each frame is saved there as it's scanned, never on the stick. If the NAS can't
+be reached when a roll starts, or goes away mid-roll, the page says so in a red bar and
+nothing is scanned until it's back (**Try again**). The frame that couldn't be saved goes back
+in the queue. Nothing falls back to the stick's own disk. **⋯ › Library** browses the folders
+on the share.
+
+On the Synology (DSM 6.2, Control Panel):
+1. **File Services › SMB:** turn SMB on. Under **Advanced Settings**, set the maximum SMB
+   protocol to **SMB3**.
+2. **User:** make a user for the stick, for example `dualscan`, with **read/write** access to
+   the shared folder the scans go to, for example `photo`.
+3. Give the NAS a fixed address: a DHCP reservation in your router, for example `192.168.1.20`.
+
+On the stick, after `install.sh` (it installs `cifs-utils` and makes the `dualscan` user):
+
+```sh
+# The NAS login, readable by root only
+sudo install -m 600 -o root -g root /dev/null /etc/dualscan-nas.cred
+sudo nano /etc/dualscan-nas.cred
+```
+
+with two lines in it:
+
+```
+username=dualscan
+password=the-password
+```
+
+Then the mount point. `chattr +i` makes the empty folder read-only, even for root, so with the
+share not mounted nothing can be written to `/mnt/nas` on the stick by mistake. Mounting the
+share over it still works.
+
+```sh
+sudo mkdir -p /mnt/nas
+sudo chattr +i /mnt/nas
+```
+
+Add this as one line to `/etc/fstab` (`sudo nano /etc/fstab`), with your NAS's address and
+shared folder:
+
+```
+//192.168.1.20/photo  /mnt/nas  cifs  credentials=/etc/dualscan-nas.cred,vers=3.0,uid=dualscan,gid=dualscan,file_mode=0640,dir_mode=0750,iocharset=utf8,_netdev,nofail,x-systemd.automount,x-systemd.mount-timeout=20  0  0
+```
+
+- `x-systemd.automount` mounts the share the first time it's used and again after the NAS
+  was off, so the stick starts quickly even when the NAS is asleep.
+- `nofail` lets the stick start without the NAS.
+- `uid`/`gid` make the files the `dualscan` user's.
+
+Mount it and check:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl restart remote-fs.target
+ls /mnt/nas                  # mounts it; shows the shared folder
+findmnt /mnt/nas             # should say cifs
+```
+
+Then run the installer once more, or press Update on the iPad. It sees the `/mnt/nas` line in
+`/etc/fstab` and starts Dual Scan with `--nas /mnt/nas`:
+
+```sh
+sudo /opt/dualscan/src/install.sh
+```
+
+If `mount` says `error(95)` or `Operation not supported`, the NAS doesn't offer SMB3: set it in
+DSM as above, or change `vers=3.0` to `vers=2.1`. `error(13)` / `Permission denied` is the
+user name or password, or the user has no write access to the shared folder.
+
+What's on the NAS for each roll:
+- `Roll01_01_raw.tif`, … the raw scans (linear 16-bit TIFF, as the Mac app makes them);
+- `.dualscan/`: the copies the iPad edits on, and the edits (`roll.json`), so the library
+  shows the roll the way you left it.
+
+The library's pictures are made on the stick and kept in `/var/lib/dualscan/cache/library`
+(2 GB at most; `--cache-size` changes it), so opening the library again reads only the list of
+folders from the NAS. Folders Dual Scan didn't make are shown too, with their JPEG, PNG and
+8-bit TIFF files.
+
 ## How it works
 
 - `scripts/build-sane.sh` builds SANE's `avision` driver from a pinned master commit
@@ -130,6 +213,7 @@ python3 -m dualscan --simulate --data /tmp/rolls
 ```
 
 and open http://localhost:8080. `--speed 0.2` makes the simulated scanner five times faster.
+Add `--nas /tmp/nas --nas-unchecked` to try scanning to a NAS with a plain folder (`/tmp/nas` has to exist).
 
 The tests run the same way, without the scanner: `python3 -m unittest discover tests`.
 
