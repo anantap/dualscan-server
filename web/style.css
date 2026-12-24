@@ -347,34 +347,3 @@ footer > .chip { margin-bottom: 24px; }
 @keyframes fade { from { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
-
-/* The NAS: a loud bar while scans have nowhere to go */
-#nasBar { position: fixed; left: 50%; top: 12px; translate: -50%; z-index: 11; display: flex; align-items: center; gap: 16px;
-  width: max-content; max-width: calc(100vw - 32px); padding: 8px 8px 8px 24px; border-radius: 32px;
-  background: #D8342C; color: #fff; font-size: 16px; line-height: 24px; }
-#nasBar b { font: 16px/24px var(--pixel); }
-#nasBar .chip.primary { background: #fff; color: #000; }
-#nasBar.checking { background: #000; box-shadow: inset 0 0 0 1px var(--line); }
-#nasBar.checking .chip { display: none; }
-
-/* The library: folders on the NAS, big pictures, nothing else */
-#library { position: fixed; inset: 0; z-index: 6; background: #000; overflow-y: auto; padding: 0 24px 48px; }
-.libbar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 16px; height: 64px; background: #000; }
-.libtitle { font-size: 20px; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#libGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 40px 24px; }
-#libGrid button { display: flex; flex-direction: column; gap: 8px; text-align: left; padding: 0; background: none; border: 0; color: inherit; }
-#libGrid .pic, #libFrames .pic { width: 100%; aspect-ratio: 3 / 2; background: #0c0c0c; object-fit: cover; display: block; }
-#libGrid .name { font-size: 16px; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; }
-#libGrid .count { font: 14px/16px var(--pixel); color: var(--dim); }
-#libFrames { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(560px, 100%), 1fr)); gap: 24px; }
-#libFrames button { padding: 0; background: none; border: 0; }
-#libFrames .pic { object-fit: contain; background: none; }
-#libEmpty { padding: 80px 0; text-align: center; }
-#viewer { position: fixed; inset: 0; z-index: 7; background: #000; display: grid; place-items: center; }
-#viewer img { max-width: 100vw; max-height: 100vh; object-fit: contain; }
-#viewerText { position: fixed; left: 24px; bottom: 16px; font: 14px/16px var(--pixel); color: var(--dim); }
-@media (max-width: 600px) {
-  #library { padding: 0 16px 32px; }
-  #libGrid { grid-template-columns: 1fr; gap: 32px; }
-  #libFrames { gap: 16px; }
-}

@@ -12,7 +12,6 @@ stick sits next to the scanner without them.
 - A computer to put the installer on that stick (the Mac is fine).
 - Your home Wi-Fi's name and password.
 - A small USB hub, if the keyboard and the installer stick don't both fit in the stick's ports.
-- For scanning to the NAS: an account on the Synology that can write to the shared folder.
 
 Installing Debian erases Windows from the stick. Nothing on it is needed afterwards.
 
@@ -112,90 +111,18 @@ example `http://192.168.1.42`.
 On the iPad, set **Settings › Display & Brightness › Auto-Lock** to **Never** while you scan.
 Turning the Dial doesn't count as using the iPad.
 
-## 6. Scanning to the NAS
-
-Do this once the stick works. Until then, rolls stay on the stick, and the stick only keeps
-the roll you're working on.
-
-**On the Synology** (DSM 6.2, Control Panel):
-1. **File Services:** make sure SMB is on. DSM 6.2 already offers SMB3, its default maximum,
-   so if you can't find or change **Advanced Settings › Maximum SMB protocol**, leave it.
-2. **Shared Folder:** the folder for the scans, for example `Scans`. Its name goes in the
-   fstab line below, with the same capitals.
-3. **User:** make a user for the stick, for example `dualscan`, in the `users` group only,
-   with **Read/Write** on `Scans` and **No access** on the other shared folders.
-4. **A fixed address.** **Control Panel › Network › Network Interface** shows the NAS's
-   address, for example `192.168.1.95`. If it says **Static IP**, the NAS keeps that address
-   by itself. Either way, reserve it in the router too, so the router never gives it to
-   another device:
-   - Find the NAS's MAC address under **Info Center › Network**.
-   - On a Zyxel router (http://192.168.1.1), go to **☰ › Netwerkinstelling › Thuisnetwerk ›
-     Statische DHCP**. Add the MAC address with the NAS's IP address and switch it on. Other
-     routers call this a DHCP reservation or a static lease.
-   - A warning that the device must reconnect doesn't matter for a NAS with a static IP.
-
-**On the stick** (on its own screen, or over SSH, see below):
-
-```sh
-# The NAS login, readable by root only
-sudo install -m 600 -o root -g root /dev/null /etc/dualscan-nas.cred
-sudo nano /etc/dualscan-nas.cred
-```
-
-Type these two lines, with the user and password from step 2, then save with Ctrl-O, Enter,
-and close with Ctrl-X:
-
-```
-username=dualscan
-password=the-password
-```
-
-The mount point. `chattr +i` makes the empty folder read-only, so nothing can land on the
-stick when the share isn't mounted:
-
-```sh
-sudo mkdir -p /mnt/nas
-sudo chattr +i /mnt/nas
-```
-
-Open `/etc/fstab` with `sudo nano /etc/fstab` and add this at the bottom as **one line**,
-with your NAS's address and shared folder:
-
-```
-//192.168.1.95/Scans  /mnt/nas  cifs  credentials=/etc/dualscan-nas.cred,vers=3.0,uid=dualscan,gid=dualscan,file_mode=0640,dir_mode=0750,iocharset=utf8,_netdev,nofail,x-systemd.automount,x-systemd.mount-timeout=20  0  0
-```
-
-Mount it, check it, and start Dual Scan with the NAS:
-
-```sh
-sudo systemctl daemon-reload
-sudo systemctl restart remote-fs.target
-ls /mnt/nas                       # shows what's in the shared folder
-findmnt /mnt/nas                  # the line should say cifs
-sudo /opt/dualscan/src/install.sh # sees the fstab line; Dual Scan now saves to the NAS
-```
-
-- **Each roll:** gets a folder `YYYY-MM-DD_<roll name>` on the NAS when it starts, and each
-  frame is saved there as it's scanned.
-- **⋯ › Library:** shows all the folders on the share.
-- **NAS not reachable:** the page shows a red bar and doesn't scan until you press
-  **Try again**.
-
-If something goes wrong:
-- **`mount error(95)` or "Operation not supported":** the NAS isn't offering SMB3. Set it in DSM
-  as above, or change `vers=3.0` to `vers=2.1` in the fstab line.
-- **`mount error(13)` or "Permission denied":** the user name or password is wrong, or the
-  user can't write to the shared folder.
-- **`ls /mnt/nas` hangs and then fails:** the NAS is off or the address is wrong. Try
-  `ping 192.168.1.95`.
-
-## 7. Without a screen
+## 6. Without a screen
 
 Now unplug the screen and keyboard. The stick only needs power and the scanner.
 
-- **Turn it off:** with the power button in the page's top bar, not by pulling the plug.
-- **Turn it on:** with the button on the stick, or by itself after a power cut if you set
-  that in the BIOS.
+- **Turn it off:** with the power button in the page's top bar, or `sudo poweroff` on the
+  stick or over SSH. Unplug the power only once the light on the stick is off.
+- **Turn it on:** connect the power, and press the button on the stick if it doesn't start by
+  itself. After a minute, open http://dualscan.local; no login needed. A blue "CMOS Checksum
+  Error" screen at start-up means the stick's clock battery is weak. It carries on by itself,
+  and Debian sets the time from the internet.
+- **Keep your photos:** the stick only keeps the roll you're working on, and **New roll**
+  deletes the previous one. Export what you want to keep (to Files or Photos) first.
 - **Log in from the Mac** when you need to, in Terminal:
   ```sh
   ssh your-user-name@dualscan.local
@@ -205,8 +132,6 @@ Now unplug the screen and keyboard. The stick only needs power and the scanner.
 - **Away from home:** ⋯ › **Connection** › **Direct**, then on the iPad join the Wi-Fi
   "Dual Scan". The page is at http://dualscan.local, or http://10.42.0.1. With no known
   Wi-Fi in range, the stick switches to Direct by itself after a minute.
-  - With the NAS set up, scanning there stops: Direct has no home network, so the NAS can't
-    be reached and the page says so.
 
 ## When something's wrong
 
@@ -219,7 +144,6 @@ Over SSH, or on a screen:
 | The scanner isn't found | `lsusb` should list `132b:000a`. If not: another cable or port, and turn the scanner off and on |
 | Start Dual Scan again | `sudo systemctl restart dualscan` |
 | Update by hand | `sudo /opt/dualscan/src/install.sh` |
-| The NAS | `findmnt /mnt/nas` and `ls /mnt/nas`; see section 6 |
 | Forgot the Direct password | ⋯ › Connection on the page shows it |
 
 The installer can be run again at any time. It changes nothing you've set up, and it

@@ -36,7 +36,7 @@ apt-get update -q
 apt-get install -y -q --no-install-recommends \
   git ca-certificates curl build-essential autoconf autoconf-archive automake libtool pkg-config \
   gettext autopoint libusb-1.0-0-dev python3 python3-numpy python3-pil avahi-daemon sudo \
-  network-manager wpasupplicant dnsmasq-base nftables polkitd bluez zram-tools cifs-utils
+  network-manager wpasupplicant dnsmasq-base nftables polkitd bluez zram-tools
 
 say "Getting Dual Scan"
 if [ -d "$SRC/.git" ]; then
@@ -87,24 +87,17 @@ Type=oneshot
 ExecStart=/bin/bash -c 'git -C $SRC fetch -q origin main && git -C $SRC reset -q --hard origin/main && exec $SRC/install.sh'
 EOF
 
-# Scans to a NAS: when /etc/fstab mounts a share at /mnt/nas (see the README), every roll gets a
-# folder there and nothing is kept on the stick. Without that line, rolls stay on the stick as before.
-NAS_ARGS=
-if awk '$1 !~ /^#/ && $2 == "/mnt/nas" && $3 ~ /^(cifs|smb3)$/ {found=1} END {exit !found}' /etc/fstab; then
-  NAS_ARGS="--nas /mnt/nas"
-fi
-
 cat > /etc/systemd/system/dualscan.service <<EOF
 [Unit]
 Description=Dual Scan
-After=NetworkManager.service bluetooth.service remote-fs.target
+After=NetworkManager.service bluetooth.service
 
 [Service]
 User=dualscan
 Group=dualscan
 WorkingDirectory=$SRC/server
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/usr/bin/python3 -m dualscan --port 80 --data $DATA --sane $SANE --web $SRC/web --allow-shutdown --network --dial --version-file /opt/dualscan/version $NAS_ARGS
+ExecStart=/usr/bin/python3 -m dualscan --port 80 --data $DATA --sane $SANE --web $SRC/web --allow-shutdown --network --dial --version-file /opt/dualscan/version
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=always
 RestartSec=3
