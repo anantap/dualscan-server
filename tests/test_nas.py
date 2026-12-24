@@ -172,6 +172,33 @@ class Rolls(unittest.TestCase):
         self.assertTrue(os.path.exists(self.c.frame(1).raw_path))
         self.assertTrue(self.c.frame(1).raw_path.startswith(new))
 
+    def test_exports_leave_a_copy_in_the_rolls_folder(self):
+        self.start()
+        self.scan([1, 2])
+        analysis = {"lo": [0.2] * 3, "hi": [2.0] * 3}
+        e = self.c.prepare_export([1, 2], ["jpeg", "raw"], analysis, 600)
+        b"".join(e.zip_chunks())
+        e.photo(1)
+        export = os.path.join(self.share.name, self.folder_name(), "Export")
+        self.assertEqual(sorted(os.listdir(export)), ["Roll01_01.jpg", "Roll01_02.jpg"])   # no copy of the raw scans
+        # Exported again after a correction: the copy is replaced.
+        self.c.set_edit(1, {"density": 10})
+        before = open(os.path.join(export, "Roll01_01.jpg"), "rb").read()
+        self.c.prepare_export([1], ["jpeg"], analysis, 600).single()
+        self.assertNotEqual(open(os.path.join(export, "Roll01_01.jpg"), "rb").read(), before)
+        self.assertEqual(self.stick_files(), [])
+
+    def test_an_export_goes_ahead_when_its_nas_copy_fails(self):
+        self.start()
+        self.scan([1])
+        def gone(path, data):
+            raise NasError("Writing to the NAS failed: Host is down.")
+        self.nas.write = gone
+        data = self.c.prepare_export([1], ["jpeg"], {"lo": [0.2] * 3, "hi": [2.0] * 3}, 600).single()
+        self.assertTrue(data.startswith(b"\xff\xd8"))
+        self.assertIn("isn't on the NAS", self.c.message)
+        self.assertEqual(self.stick_files(), [])
+
     def test_a_restart_keeps_the_folder(self):
         self.start()
         self.scan([1])

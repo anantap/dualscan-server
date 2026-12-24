@@ -180,6 +180,9 @@ What's on the NAS for each roll:
 - `Roll01_01_raw.tif`, … the raw scans (linear 16-bit TIFF, as the Mac app makes them);
 - `.dualscan/`: the copies the iPad edits on, and the edits (`roll.json`), so the library
   shows the roll the way you left it.
+- `Export/`: a copy of every JPEG or TIFF you export (to Files or Photos), with your
+  corrections. Exporting a frame again replaces its copy. If the copy can't be written, the
+  export still goes ahead and the page says so.
 
 The library's pictures are made on the stick and kept in `/var/lib/dualscan/cache/library`
 (2 GB at most; `--cache-size` changes it), so opening the library again reads only the list of

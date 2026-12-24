@@ -473,16 +473,42 @@ class Controller:
             for f in frames:
                 stem = self.stem(f)
                 look = (f.raw_path, f.rotation, imaging.params(analysis, dict(f.edit), self.film), max_edge, quality)
-                photos[f.number] = lambda look=look: self._render("jpeg", *look)
+                keep = self._nas_export_dir(f)
+                photos[f.number] = self._kept(lambda look=look: self._render("jpeg", *look), keep, f"{stem}.jpg")
                 for fmt in formats:
                     name, mime = {"jpeg": (f"{stem}.jpg", "image/jpeg"), "tiff": (f"{stem}.tif", "image/tiff"),
                                   "raw": (f"{stem}_raw.tif", "image/tiff")}[fmt]
-                    files.append((name, mime, lambda fmt=fmt, look=look: self._render(fmt, *look)))
+                    make = lambda fmt=fmt, look=look: self._render(fmt, *look)
+                    # The raw scan is on the NAS already; the finished photos get a copy beside it.
+                    files.append((name, mime, make if fmt == "raw" else self._kept(make, keep, name)))
             e = Export(secrets.token_urlsafe(9), safe_name(self.roll_name).replace(" ", ""), frames, files, photos)
             self.exports[e.id] = e
             for old in list(self.exports)[:-8]:
                 del self.exports[old]
             return e
+
+    def _nas_export_dir(self, f):
+        """Call with the lock held: <roll folder on the NAS>/Export for a frame scanned to the NAS, else None."""
+        if not (self.nas and f.raw_path and f.raw_path.startswith(self.nas.root + os.sep)):
+            return None
+        return os.path.join(os.path.dirname(f.raw_path), "Export")
+
+    def _kept(self, make, folder, name):
+        """`make`, which also leaves a copy of what it made on the NAS. The download never waits on a
+        failed copy: it goes ahead, and the page says the copy is missing."""
+        if not folder:
+            return make
+
+        def run():
+            data = make()
+            try:
+                self.nas.write(os.path.join(folder, name), data)
+            except NasError as e:
+                with self.lock:
+                    self.message = f"Exported, but {name} isn't on the NAS: {e}"
+                    self.touch()
+            return data
+        return run
 
     def _render(self, fmt, raw_path, rotation, P, max_edge, quality):
         if fmt == "raw":

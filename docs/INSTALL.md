@@ -177,6 +177,8 @@ sudo /opt/dualscan/src/install.sh # sees the fstab line; Dual Scan now saves to 
 
 - **Each roll:** gets a folder `YYYY-MM-DD_<roll name>` on the NAS when it starts, and each
   frame is saved there as it's scanned.
+- **Exports:** go to Files or Photos on the iPad as always, and a copy goes to the roll's
+  `Export` folder on the NAS.
 - **⋯ › Library:** shows all the folders on the share.
 - **NAS not reachable:** the page shows a red bar and doesn't scan until you press
   **Try again**.
