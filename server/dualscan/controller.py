@@ -20,7 +20,6 @@ import numpy as np
 
 from . import imaging
 from .exports import Export, safe_name
-from .nas import SIDECAR, NasError
 from .scanner import Cancelled, NoHolder, ScannerError
 
 EDIT_EDGE = 2000          # long edge of the copy the iPad edits on
@@ -50,7 +49,6 @@ class Frame:
         self.raw_path = None
         self.exposure = None
         self.focus = None
-        self.base = None                # the film base measured on the scan, for the library
         self.error = None
 
     @property
@@ -78,15 +76,9 @@ class Stream:
 
 
 class Controller:
-    def __init__(self, make_scanner, data_root, find_scanner=None, nas=None):
+    def __init__(self, make_scanner, data_root, find_scanner=None):
         self.make_scanner = make_scanner      # () -> scanner, or None while there is none
         self.data_root = data_root
-        # With a NAS, every roll gets a folder there when it starts and scans go nowhere else.
-        self.nas = nas
-        self.nas_status = None                # checking ok failed
-        self.nas_error = None
-        self.session = secrets.token_hex(8)   # which NAS folder is this roll's
-        self.sidecar_written = None
         self.lock = threading.RLock()
         self.changed = threading.Condition(self.lock)
         self.version = 0
@@ -151,9 +143,6 @@ class Controller:
                 "message": self.message,
                 "downloads": self.downloads,
                 "diskFree": self._disk_free(),
-                "nas": {"status": self.nas_status, "error": self.nas_error, "root": self.nas.root,
-                        "folder": os.path.basename(self.roll_folder) if self.roll_folder and self.nas_status == "ok" else None}
-                       if self.nas else None,
                 "canShutDown": self.can_shut_down,
                 "network": self.network.to_json() if self.network else None,
                 "dial": {**dial, "page": self.pages[-1].page if self.pages else None} if dial else None,
@@ -165,15 +154,12 @@ class Controller:
             }
 
     def _disk_free(self):
-        if self.nas:
-            return self.nas.free()
         try:
             return shutil.disk_usage(self.data_root).free
         except OSError:
             return None
 
     can_shut_down = False
-    library = None
     updater = None
     network = None
     dial = None
@@ -266,11 +252,6 @@ class Controller:
         with self.lock:
             if not any(f.phase == "queued" for f in self.frames):
                 return
-            if self.nas and self.nas_status != "ok":
-                # Scans go to the NAS or nowhere: never to the stick instead.
-                self.message = f"Not scanning: the NAS isn't reachable. {self.nas_error or ''}".strip()
-                self.touch()
-                return
         self.commands.put("queue")
 
     def pause_queue(self):
@@ -314,7 +295,6 @@ class Controller:
         with self.lock:
             if "name" in changes and str(changes["name"]).strip():
                 self.roll_name = str(changes["name"]).strip()[:60]
-                self._rename_folder()
             if changes.get("film") in ("color", "bw", "slide"):
                 self.film = changes["film"]
             if "filmBase" in changes:
@@ -331,57 +311,11 @@ class Controller:
                 self.extra_warmup = max(0, min(15, int(changes["extraWarmup"])))
             self.touch()
 
-    def _rename_folder(self):
-        """Call with the lock held: the roll's NAS folder follows its name."""
-        if not (self.nas and self.roll_folder and self.nas_status == "ok"):
-            return
-        try:
-            new = self.nas.rename_folder(self.roll_folder, self.day, self.roll_name)
-        except NasError as e:
-            self.message = f"{e} The scans stay in {os.path.basename(self.roll_folder)}."
-            return
-        if new != self.roll_folder:
-            old, self.roll_folder = self.roll_folder, new
-            for f in self.frames + self.earlier:
-                if f.raw_path and f.raw_path.startswith(old + os.sep):
-                    f.raw_path = new + f.raw_path[len(old):]
-            self.sidecar_written = None
-
-    def open_session(self):
-        """With a NAS: makes this roll's folder there, or says loudly why it can't. Blocks for up to
-        the NAS timeout, so the web server and the scanner thread call it aside."""
-        if not self.nas:
-            return
-        with self.lock:
-            self.nas_status, self.nas_error = "checking", None
-            folder, session, day, name = self.roll_folder, self.session, self.day, self.roll_name
-            self.touch()
-        error = None
-        try:
-            self.nas.check()
-            if not self.nas.owns(folder, session):
-                folder = self.nas.new_folder(day, name, session)
-        except NasError as e:
-            error = str(e)
-        except OSError as e:
-            error = f"The NAS: {e.strerror or e}."
-        with self.lock:
-            if self.session != session:
-                return              # a newer roll started meanwhile
-            if error:
-                self.nas_status, self.nas_error = "failed", error
-            else:
-                self.nas_status, self.roll_folder, self.sidecar_written = "ok", folder, None
-            self.touch()
-
-    def retry_nas(self):
-        threading.Thread(target=self.open_session, daemon=True, name="nas").start()
-
     def new_roll(self, name=None):
         with self.lock:
             if self.queue_running or self.preview_running:
                 return False
-            old = None if self.nas else self.roll_folder      # a roll on the NAS is the archive: it stays
+            old = self.roll_folder
             self.roll_name = (name or self._next_roll_name()).strip()[:60]
             self.roll_folder = None
             self.film_base, self.base_source = None, "measured"
@@ -389,10 +323,7 @@ class Controller:
             self.frames = self._strip(1)
             self.earlier = []
             self.day = datetime.date.today().isoformat()
-            self.session = secrets.token_hex(8)
             self.touch()
-        if self.nas:
-            self.retry_nas()
         # The stick only holds a roll while you work on it: the old one goes now.
         if old:
             threading.Thread(target=self._remove_roll, args=(old,), daemon=True).start()
@@ -404,8 +335,6 @@ class Controller:
         return os.path.isdir(os.path.join(path, "Raw")) or os.path.isdir(os.path.join(path, ".work"))
 
     def _remove_roll(self, path):
-        if self.nas and os.path.realpath(path).startswith(self.nas.root + os.sep):
-            return                  # never anything on the NAS
         if os.path.dirname(os.path.abspath(path)) == os.path.abspath(self.data_root) and self._is_roll_folder(path):
             shutil.rmtree(path, ignore_errors=True)
 
@@ -418,7 +347,7 @@ class Controller:
             return
         for n in names:
             path = os.path.abspath(os.path.join(self.data_root, n))
-            if path != keep and self._is_roll_folder(path) and not (self.nas and path.startswith(self.nas.root + os.sep)):
+            if path != keep and self._is_roll_folder(path):
                 shutil.rmtree(path, ignore_errors=True)
 
     def _next_roll_name(self):
@@ -428,12 +357,7 @@ class Controller:
     # Files
 
     def folder(self):
-        """Where this roll's files go: <data>/<date> <roll>; fixed once the first scan is saved.
-        With a NAS: the folder made there when the roll started, and nowhere else."""
-        if self.nas:
-            if not self.roll_folder or self.nas_status != "ok":
-                raise NasError(self.nas_error or "This roll has no folder on the NAS.")
-            return self.roll_folder
+        """Where this roll's files go: <data>/<date> <roll>; fixed once the first scan is saved."""
         if not self.roll_folder:
             self.roll_folder = os.path.join(self.data_root, f"{self.day} {safe_name(self.roll_name)}")
         return self.roll_folder
@@ -442,8 +366,6 @@ class Controller:
         return f"{safe_name(self.roll_name).replace(' ', '')}_{f.name}"
 
     def _work(self):
-        if self.nas:
-            return os.path.join(self.folder(), SIDECAR)       # made by the first write there
         d = os.path.join(self.folder(), ".work")
         os.makedirs(d, exist_ok=True)
         return d
@@ -534,35 +456,16 @@ class Controller:
             def fr(f):
                 return {"number": f.number, "position": f.position, "phase": f.phase, "skipped": f.skipped,
                         "rotation": f.rotation, "edit": f.edit, "fullSize": f.full_size, "raw": f.raw_path,
-                        "exposure": f.exposure, "focus": f.focus, "base": f.base}
-            data = {"session": self.session, "day": self.day, "name": self.roll_name, "folder": self.roll_folder, "film": self.film,
+                        "exposure": f.exposure, "focus": f.focus}
+            data = {"day": self.day, "name": self.roll_name, "folder": self.roll_folder, "film": self.film,
                     "filmBase": self.film_base, "baseSource": self.base_source, "settings": self.settings,
                     "extraWarmup": self.extra_warmup, "strip": self.strip_number,
                     "frames": [fr(f) for f in self.frames], "earlier": [fr(f) for f in self.earlier]}
-            # As text: the frames' edit dicts change in place, so a kept dict would always look written.
-            sidecar = json.dumps(self._sidecar(), indent=1) if self.nas and self.nas_status == "ok" and self.roll_folder else None
-            folder = self.roll_folder
         os.makedirs(self.data_root, exist_ok=True)
         tmp = self._state_path() + ".tmp"
         with open(tmp, "w") as fh:
             json.dump(data, fh)
         os.replace(tmp, self._state_path())
-        if sidecar and sidecar != self.sidecar_written:
-            try:
-                self.nas.write(os.path.join(folder, SIDECAR, "roll.json"), sidecar.encode())
-                self.sidecar_written = sidecar
-            except NasError:
-                pass                # the next scan says so loudly; the edits are written when it's back
-
-    def _sidecar(self):
-        """Call with the lock held: the edits, for the library to show the roll as it looks here."""
-        frames = {}
-        for f in self.earlier + self.frames:
-            if f.scanned and f.raw_path and f.raw_path.startswith(self.roll_folder + os.sep):
-                frames[os.path.basename(f.raw_path)] = {"number": f.number, "rotation": f.rotation,
-                                                        "edit": f.edit, "base": f.base}
-        return {"name": self.roll_name, "film": self.film, "filmBase": self.film_base,
-                "baseSource": self.base_source, "frames": frames}
 
     def _load(self):
         try:
@@ -571,7 +474,6 @@ class Controller:
         except (OSError, ValueError):
             return
         self.day, self.roll_name, self.roll_folder = d["day"], d["name"], d.get("folder")
-        self.session = d.get("session", self.session)
         self.film, self.film_base, self.base_source = d["film"], d.get("filmBase"), d.get("baseSource", "measured")
         self.settings.update(d.get("settings", {}))
         self.extra_warmup = d.get("extraWarmup", 2)
@@ -581,11 +483,8 @@ class Controller:
             f = Frame(x["number"], x["position"])
             f.skipped, f.rotation, f.edit = x["skipped"], x["rotation"], {**DEFAULT_EDIT, **x["edit"]}
             f.full_size, f.raw_path, f.exposure, f.focus = x["fullSize"], x["raw"], x["exposure"], x["focus"]
-            f.base = x.get("base")
             # Only finished scans survive a restart; the holder may have changed meanwhile.
-            # A scan on the NAS isn't looked for now: with the NAS off that would hang, then forget it.
-            on_nas = self.nas and f.raw_path and f.raw_path.startswith(self.nas.root + os.sep)
-            if x["phase"] in ("scanned", "exported") and f.raw_path and (on_nas or os.path.exists(f.raw_path)):
+            if x["phase"] in ("scanned", "exported") and f.raw_path and os.path.exists(f.raw_path):
                 f.phase = x["phase"]
                 f.source_version = next(_versions)
             return f
@@ -596,8 +495,6 @@ class Controller:
 
     def run(self):
         threading.Thread(target=self._saver, daemon=True).start()
-        if self.nas:
-            self.retry_nas()
         while True:
             try:
                 self._connect()
@@ -777,16 +674,7 @@ class Controller:
                         self.message = str(e)
                     self._holder_out()
                     return False
-                try:
-                    self._finish(f, r)
-                except NasError as e:
-                    # Not saved anywhere: the frame goes back in the queue and the queue stops.
-                    with self.lock:
-                        f.phase, f.progress, f.error = "queued", 0.0, str(e)
-                        self.nas_status, self.nas_error = "failed", str(e)
-                        self.message = f"Stopped: frame {f.name} couldn't be saved to the NAS. {e}"
-                        self.touch()
-                    return False
+                self._finish(f, r)
         finally:
             with self.lock:
                 self.queue_running, self.pause_requested, self.active = False, False, None
@@ -795,26 +683,16 @@ class Controller:
     def _finish(self, f, r):
         """Keeps the raw scan and makes the copy the iPad edits."""
         img = r.image
-        proxy = imaging.downscale(img, EDIT_EDGE)
-        base = imaging.estimate_base(proxy)
         with self.lock:
-            if self.nas:
-                raw_dir = self.folder()                 # the frames sit right in the roll's folder
-            else:
-                raw_dir = os.path.join(self.folder(), "Raw")
+            raw_dir = os.path.join(self.folder(), "Raw")
             path = os.path.join(raw_dir, f"{self.stem(f)}_raw.tif")
             work = self._work()
-        if self.nas:
-            self.nas.write(path, imaging.tiff16(img, linear=True))
-            self.nas.write_npy(os.path.join(work, f"{f.number:03d}.npy"), proxy)
-            self.nas.write_npy(os.path.join(work, f"{f.number:03d}.hist.npy"), imaging.histogram(proxy))
-        else:
-            os.makedirs(raw_dir, exist_ok=True)
-            with open(path, "wb") as fh:
-                fh.write(imaging.tiff16(img, linear=True))
-            np.save(os.path.join(work, f"{f.number:03d}.npy"), proxy)
+        os.makedirs(raw_dir, exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(imaging.tiff16(img, linear=True))
+        proxy = imaging.downscale(img, EDIT_EDGE)
+        np.save(os.path.join(work, f"{f.number:03d}.npy"), proxy)
         with self.lock:
-            f.base = base
             f.raw_path = path
             f.full_size = [img.shape[1], img.shape[0]]
             f.exposure, f.focus = r.exposure, r.focus

@@ -10,7 +10,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .dial import DialError
 from .exports import disposition
-from .nas import NasError
 from .network import NetworkError
 from .scanner import ScannerError
 
@@ -89,34 +88,7 @@ def serve(controller, web_root, host, port):
             m = re.fullmatch(r"/api/exports/([\w-]+)/(?:photo/(\d+)|[^/]+)", path)
             if m:
                 return self._download(m.group(1), m.group(2))
-            if path.startswith("/api/library"):
-                return self._library(path, urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query))
             return self._static(path)
-
-        def _library(self, path, q):
-            lib = controller.library
-            if not lib:
-                return self._json({"error": "There is no NAS."}, 404)
-            arg = lambda k: (q.get(k) or [""])[0]
-            try:
-                if path == "/api/library":
-                    return self._json({"folders": lib.folders()})
-                if path == "/api/library/folder":
-                    return self._json(lib.folder(arg("name")))
-                if path == "/api/library/picture":
-                    data, key = lib.picture(arg("folder"), arg("file"), arg("size") or "thumb")
-                    # The address carries the picture's key, so the iPad may keep it for good.
-                    cache = "public, max-age=31536000, immutable" if arg("v") == key else "no-cache"
-                    return self._send(200, data, "image/jpeg", {"Cache-Control": cache})
-            except NasError as err:
-                return self._json({"error": str(err)}, 503)
-            except (FileNotFoundError, NotADirectoryError):
-                return self._json({"error": "Not on the NAS."}, 404)
-            except OSError as err:
-                return self._json({"error": f"The NAS: {err.strerror or err}."}, 503)
-            except (ValueError, KeyError) as err:
-                return self._json({"error": f"Can't show this file: {err}"}, 415)
-            return self._json({"error": "not found"}, 404)
 
         do_HEAD = do_GET
 
@@ -152,7 +124,6 @@ def serve(controller, web_root, host, port):
                 "/api/eject": c.eject,
                 "/api/warmup/skip": c.skip_warmup,
                 "/api/retry": c.retry,
-                "/api/nas/retry": c.retry_nas,
                 "/api/roll": lambda: c.set_roll(b),
                 "/api/roll/new": lambda: c.new_roll(b.get("name")),
                 "/api/message/dismiss": self._dismiss,
