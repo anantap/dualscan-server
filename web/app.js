@@ -204,6 +204,7 @@ function update() {
   if (S.message) toast(S.message, () => post('/api/message/dismiss'));
   updateUpdate(screen);
   updateNetwork();
+  updateBackup();
 }
 
 // ---------------------------------------------------------------- Wi-Fi or Direct
@@ -501,7 +502,32 @@ function statusText() {
   const film = { color: 'Colour', bw: 'B&W', slide: 'Slide' }[S.roll.film] || '';
   // A phone has room for less: the film type is in the Scan sheet, and "dpi" goes.
   const text = (phone.matches ? [`${S.roll.settings.dpi}`, statusWords()] : [film, `${S.roll.settings.dpi} dpi`, statusWords()]).join(' · ');
-  return free != null && free < 10 ? `${text} · ${free.toFixed(1)} GB free` : text;
+  const words = [text, backupWords()].filter(Boolean).join(' · ');
+  return free != null && free < 10 ? `${words} · ${free.toFixed(1)} GB free` : words;
+}
+
+// The USB stick named Backup in the Compute Stick: a word only when it needs a look.
+function backupWords() {
+  const b = S.backup;
+  if (!b) return '';
+  if (b.ejecting) return 'Ejecting backup';
+  if (!b.present) return 'No backup';
+  if (b.error) return 'Backup problem';
+  if (b.pending) return 'Backing up';
+  return '';
+}
+
+let backupSeen = { error: null, present: null, ejecting: false };
+function updateBackup() {
+  const b = S.backup;
+  $('backupEject').hidden = !b?.present;
+  $('backupEject').disabled = !!b?.ejecting;
+  for (const el of document.querySelectorAll('.dialOpen')) el.hidden = !S.dial;
+  if (!b) return;
+  if (b.error && b.error !== backupSeen.error) toast(b.error);
+  if (backupSeen.ejecting && !b.ejecting && !b.present) toast('You can take the backup stick out.');
+  else if (backupSeen.present === false && b.present) toast(b.missing ? `Backup stick found: copying ${b.missing} ${b.missing === 1 ? 'scan' : 'scans'}.` : 'Backup stick found.');
+  backupSeen = { error: b.error, present: b.present, ejecting: b.ejecting };
 }
 
 function statusWords() {
@@ -1144,14 +1170,27 @@ function bind() {
   $('updateChip').onclick = $('updateBtn').onclick = startUpdate;
   $('newRoll').onclick = () => {
     const scanned = allFrames().filter(isScanned);
+    const plural = n => `${n} ${n === 1 ? 'scan' : 'scans'}`;
+    let force = false;
     if (scanned.length) {
-      const open = scanned.filter(f => f.phase !== 'exported').length;
-      const warn = open ? `\n\n${open} ${open === 1 ? 'scan has' : 'scans have'} not been exported yet and will be lost.` : '';
+      let warn;
+      if (S.backup) {
+        // The stick asks too: without the backup stick, scans not copied yet would be lost.
+        const missing = scanned.filter(f => !f.backedUp).length;
+        warn = missing ? `\n\n${plural(missing)} ${missing === 1 ? "isn't" : "aren't"} on the backup stick yet and will be lost.`
+          : '\n\nThey are all on the backup stick.';
+        force = true;
+      } else {
+        const open = scanned.filter(f => f.phase !== 'exported').length;
+        warn = open ? `\n\n${plural(open)} ${open === 1 ? 'has' : 'have'} not been exported yet and will be lost.` : '';
+      }
       if (!confirm(`Start a new roll? The scans of this roll are deleted from the stick.${warn}`)) return;
     }
     $('more').hidden = true;
-    post('/api/roll/new').then(() => { cache.clear(); local.clear(); history.clear(); selected = null; selection.clear(); });
+    post('/api/roll/new', { force }).then(() => { cache.clear(); local.clear(); history.clear(); selected = null; selection.clear(); });
   };
+  $('backupEject').onclick = () => { $('more').hidden = true; post('/api/backup/eject'); };
+  for (const el of document.querySelectorAll('.dialOpen')) el.onclick = () => { run('help'); helpPage = 'dial'; updateHelp(); };
   $('dpi').onclick = e => { const v = e.target.dataset.v; if (v) post('/api/roll', { settings: { dpi: +v } }); };
   $('ae').onclick = e => { const v = e.target.dataset.v; if (v) post('/api/roll', { settings: { autoExposure: v === '1' } }); };
   $('af').onclick = e => { const v = e.target.dataset.v; if (v) post('/api/roll', { settings: { autofocus: v === '1' } }); };

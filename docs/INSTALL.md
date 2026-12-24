@@ -122,7 +122,9 @@ Now unplug the screen and keyboard. The stick only needs power and the scanner.
   Error" screen at start-up means the stick's clock battery is weak. It carries on by itself,
   and Debian sets the time from the internet.
 - **Keep your photos:** the stick only keeps the roll you're working on, and **New roll**
-  deletes the previous one. Export what you want to keep (to Files or Photos) first.
+  deletes the previous one. Export what you want to keep (to Files or Photos) first, or plug
+  a USB stick named **Backup** into the Compute Stick: every scan is copied to it as it's
+  scanned (see "Backup stick" in the README). Eject it from ⋯ before you pull it out.
 - **Log in from the Mac** when you need to, in Terminal:
   ```sh
   ssh your-user-name@dualscan.local
