@@ -62,8 +62,32 @@ SUBSYSTEM=="usb", ATTRS{idVendor}=="132b", ATTRS{idProduct}=="000a", MODE="0660"
 # Ulanzi Dial D100H
 KERNEL=="event*", SUBSYSTEM=="input", ATTRS{id/vendor}=="fff1", ATTRS{id/product}=="0082", MODE="0660", GROUP="dualscan"
 EOF
+
+# A USB stick named "Backup" (ExFAT or FAT): mounted at /media/backup for Dual Scan whenever
+# it's plugged in, and unmounted when it's pulled out. Unmounted, the folder belongs to root,
+# so nothing can land on the stick's own disk by mistake.
+mkdir -p /media/backup
+chown root:root /media/backup
+chmod 755 /media/backup
+cat > /etc/systemd/system/media-backup.mount <<'EOF'
+[Unit]
+Description=Dual Scan backup stick
+
+[Mount]
+What=/dev/disk/by-label/Backup
+Where=/media/backup
+Options=uid=dualscan,gid=dualscan,fmask=0137,dmask=0027,noatime
+TimeoutSec=20
+EOF
+cat > /etc/udev/rules.d/61-dualscan-backup.rules <<'EOF'
+ACTION!="remove", SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="Backup", ENV{ID_FS_TYPE}=="exfat|vfat", TAG+="systemd", ENV{SYSTEMD_WANTS}+="media-backup.mount"
+ACTION=="remove", SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="Backup", RUN+="/usr/bin/systemctl --no-block stop media-backup.mount"
+EOF
+systemctl daemon-reload
+
 udevadm control --reload-rules
 udevadm trigger --subsystem-match=usb --subsystem-match=input || true
+udevadm trigger --action=add --subsystem-match=block --property-match=ID_FS_LABEL=Backup || true
 
 # Wi-Fi or Direct: the stick's own network, and the page may switch between them.
 [ -z "$DIRECT_PASSWORD" ] || "$SRC/scripts/direct-network.sh" "$DIRECT_PASSWORD"
@@ -72,6 +96,7 @@ udevadm trigger --subsystem-match=usb --subsystem-match=input || true
 cat > /etc/sudoers.d/dualscan <<'EOF'
 dualscan ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff
 dualscan ALL=(root) NOPASSWD: /usr/bin/systemctl start --no-block dualscan-update.service
+dualscan ALL=(root) NOPASSWD: /usr/bin/systemctl stop media-backup.mount
 EOF
 chmod 440 /etc/sudoers.d/dualscan
 
@@ -97,7 +122,7 @@ User=dualscan
 Group=dualscan
 WorkingDirectory=$SRC/server
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/usr/bin/python3 -m dualscan --port 80 --data $DATA --sane $SANE --web $SRC/web --allow-shutdown --network --dial --version-file /opt/dualscan/version
+ExecStart=/usr/bin/python3 -m dualscan --port 80 --data $DATA --sane $SANE --web $SRC/web --allow-shutdown --network --dial --backup /media/backup --version-file /opt/dualscan/version
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=always
 RestartSec=3

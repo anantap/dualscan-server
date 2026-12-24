@@ -103,6 +103,29 @@ every six hours, and the page then shows an Update button (not while it scans). 
 fetches the new version, runs `install.sh` again and restarts; the page reloads by itself.
 A stick installed before this feature needs `install.sh` run by hand once.
 
+### Backup stick
+
+Plug a USB stick named **Backup** (ExFAT or FAT) into the Compute Stick, and every frame is
+copied to it as it's scanned: the raw scan (16-bit TIFF) in a folder per roll,
+`<date>_<roll>`, with `roll.json` holding the film and your corrections. Exports (to Files
+or Photos) leave a copy in the roll's `Export` folder. Without the stick Dual Scan scans as
+usual and says "No backup"; plug it in later and it catches up. Eject it from ⋯ › **Eject the
+backup stick**. New roll only deletes scans from the Compute Stick without asking once
+they're on the backup stick.
+
+To make a stick ready, erase it on a Mac (Disk Utility: ExFAT, GUID Partition Map, name
+`Backup`), or on the Compute Stick, with the USB stick as `sda` in `lsblk`:
+
+```sh
+sudo apt install -y exfatprogs
+printf 'label: gpt\ntype=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7\n' | sudo /usr/sbin/sfdisk /dev/sda
+sudo /usr/sbin/mkfs.exfat -L Backup /dev/sda1
+```
+
+`install.sh` mounts a stick with that name at `/media/backup` whenever it's plugged in (a
+udev rule and a systemd mount unit). Dual Scan only writes there while a stick is really
+mounted; unmounted, the folder belongs to root.
+
 ## How it works
 
 - `scripts/build-sane.sh` builds SANE's `avision` driver from a pinned master commit
@@ -114,13 +137,14 @@ A stick installed before this feature needs `install.sh` run by hand once.
   - `exports.py` names the downloads and zips them while they download,
   - `network.py` switches between Wi-Fi and Direct, through NetworkManager,
   - `dial.py` pairs the Ulanzi Dial through BlueZ and turns its keys into the page's actions,
+  - `backup.py` copies scans and exports to the backup stick in the background,
   - `web.py` serves the page, the API and a stream of state changes.
 - `web/` is the page. `converter.js` is the same negative conversion as the Mac app
   (and `imaging.py`); the iPad edits on a copy of about 2000 pixels and the stick renders
   the full-size export with the same numbers.
 - The stick only holds the roll you are working on, in `/var/lib/dualscan/<date> <roll>/`.
-  Tapping New roll deletes the previous roll's files, so export what you want to keep first
-  (until then you can export again). A roll left behind by a crash is cleared at start-up.
+  Tapping New roll deletes the previous roll's files, so export what you want to keep first,
+  or let the backup stick keep them. A roll left behind by a crash is cleared at start-up.
 - The stick's 2 GB of memory is soldered on. `install.sh` turns on zram, compressed memory that
   stretches it to about 3 GB when an export needs more, instead of swapping to the eMMC.
 
@@ -132,6 +156,7 @@ python3 -m dualscan --simulate --data /tmp/rolls
 ```
 
 and open http://localhost:8080. `--speed 0.2` makes the simulated scanner five times faster.
+`--backup /tmp/usb --backup-unchecked` takes a plain folder for the backup stick.
 
 The tests run the same way, without the scanner: `python3 -m unittest discover tests`.
 

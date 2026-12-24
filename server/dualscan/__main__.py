@@ -20,6 +20,8 @@ def main():
     ap.add_argument("--network", action="store_true", help="switch between Wi-Fi and the stick's own network (needs NetworkManager)")
     ap.add_argument("--dial", action="store_true", help="pair and read a Ulanzi Dial (Linux, needs BlueZ)")
     ap.add_argument("--version-file", help="the installed commit, written by install.sh; turns on updates from the iPad")
+    ap.add_argument("--backup", help="copy every scan to the USB stick mounted here (install.sh: /media/backup)")
+    ap.add_argument("--backup-unchecked", action="store_true", help="take --backup for a stick without checking it's mounted (trying it out)")
     ap.add_argument("--speed", type=float, default=1.0, help="simulator time factor (0.1 is ten times faster)")
     a = ap.parse_args()
 
@@ -45,6 +47,12 @@ def main():
     def changed():
         with c.lock:
             c.touch()
+    if a.backup:
+        from .backup import Backup
+        checked = not a.backup_unchecked
+        c.backup = Backup(a.backup, changed, checked=checked,
+                          eject_command=["sudo", "-n", "/usr/bin/systemctl", "stop", "media-backup.mount"] if checked else None)
+        c.backup.start()
     if a.simulate or a.network:
         from .network import Network, NetworkManager, SimulatedNetworkManager
         c.network = Network(SimulatedNetworkManager() if a.simulate else NetworkManager(),

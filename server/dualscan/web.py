@@ -116,6 +116,9 @@ def serve(controller, web_root, host, port):
                 except DialError as err:
                     return self._json({"error": str(err)}, 400)
                 return self._json({"ok": True})
+            if path == "/api/roll/new":
+                r = c.new_roll(b.get("name"), bool(b.get("force")))
+                return self._json(r if isinstance(r, dict) else {"ok": r})
             actions = {
                 "/api/queue": lambda: c.queue_frames(b.get("frames", []), b.get("on", True)),
                 "/api/skip": lambda: c.skip(b.get("frames", []), b.get("skipped", True)),
@@ -125,7 +128,7 @@ def serve(controller, web_root, host, port):
                 "/api/warmup/skip": c.skip_warmup,
                 "/api/retry": c.retry,
                 "/api/roll": lambda: c.set_roll(b),
-                "/api/roll/new": lambda: c.new_roll(b.get("name")),
+                "/api/backup/eject": c.eject_backup,
                 "/api/message/dismiss": self._dismiss,
                 "/api/shutdown": c.shut_down,
                 "/api/dial/here": lambda: c.page_touched(b.get("page")),

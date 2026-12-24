@@ -19,6 +19,7 @@ import time
 import numpy as np
 
 from . import imaging
+from .backup import BackupError
 from .exports import Export, safe_name
 from .scanner import Cancelled, NoHolder, ScannerError
 
@@ -50,6 +51,7 @@ class Frame:
         self.exposure = None
         self.focus = None
         self.error = None
+        self.backed_up = False          # the raw scan is on the backup stick
 
     @property
     def name(self):
@@ -66,6 +68,7 @@ class Frame:
             "edit": self.edit, "sourceVersion": self.source_version if self.scanned or self.source is not None else 0,
             "sourceKind": "scan" if self.scanned else ("preview" if self.source is not None else None),
             "fullSize": self.full_size, "exposure": self.exposure, "focus": self.focus, "error": self.error,
+            "backedUp": self.backed_up,
         }
 
 
@@ -99,6 +102,7 @@ class Controller:
         self.day = datetime.date.today().isoformat()
         self.roll_name = "Roll 01"
         self.roll_folder = None
+        self.backup_folder = None             # this roll's folder on the backup stick, once it has one
         self.film = "color"
         self.film_base = None
         self.base_source = "measured"
@@ -147,6 +151,8 @@ class Controller:
                 "network": self.network.to_json() if self.network else None,
                 "dial": {**dial, "page": self.pages[-1].page if self.pages else None} if dial else None,
                 "update": self.updater.to_json() if self.updater else None,
+                "backup": {**self.backup.to_json(), "folder": self.backup_folder,
+                           "missing": len(self._not_backed_up())} if self.backup else None,
                 "roll": {"name": self.roll_name, "film": self.film, "filmBase": self.film_base,
                          "baseSource": self.base_source, "settings": self.settings, "strip": self.strip_number},
                 "frames": [f.to_json() for f in self.frames],
@@ -160,6 +166,7 @@ class Controller:
             return None
 
     can_shut_down = False
+    backup = None
     updater = None
     network = None
     dial = None
@@ -288,6 +295,7 @@ class Controller:
                     f.edit[k] = v
             if rotation is not None:
                 f.rotation = int(rotation) % 360
+            self._sidecar_due = True
             self.touch()
             return True
 
@@ -295,6 +303,7 @@ class Controller:
         with self.lock:
             if "name" in changes and str(changes["name"]).strip():
                 self.roll_name = str(changes["name"]).strip()[:60]
+                self._rename_backup_folder()
             if changes.get("film") in ("color", "bw", "slide"):
                 self.film = changes["film"]
             if "filmBase" in changes:
@@ -311,11 +320,16 @@ class Controller:
                 self.extra_warmup = max(0, min(15, int(changes["extraWarmup"])))
             self.touch()
 
-    def new_roll(self, name=None):
+    def new_roll(self, name=None, force=False):
+        """Starts the next roll and deletes this one from the stick. With a backup stick in use,
+        scans that aren't on it yet are only deleted with `force`: else {"confirm": how many}."""
         with self.lock:
             if self.queue_running or self.preview_running:
                 return False
+            if self.backup and not force and self._not_backed_up():
+                return {"confirm": len(self._not_backed_up())}
             old = self.roll_folder
+            self.backup_folder = None
             self.roll_name = (name or self._next_roll_name()).strip()[:60]
             self.roll_folder = None
             self.film_base, self.base_source = None, "measured"
@@ -353,6 +367,113 @@ class Controller:
     def _next_roll_name(self):
         digits = "".join(ch for ch in self.roll_name if ch.isdigit())
         return f"Roll {int(digits) + 1:02d}" if digits else "Roll 01"
+
+    # The backup stick
+
+    def _not_backed_up(self):
+        return [f for f in self.earlier + self.frames if f.scanned and not f.backed_up]
+
+    def _backup_dir(self, b):
+        """Call with the lock held: this roll's folder on the stick, <date>_<roll>, made the first time."""
+        if not self.backup_folder:
+            self.backup_folder = b.free_name(f"{self.day}_{safe_name(self.roll_name)}")
+            self.touch()
+        return self.backup_folder
+
+    def _backup_frame(self, f):
+        """Queues the copy of a frame's raw scan, and the edits with it."""
+        if not self.backup:
+            return
+
+        def job(b):
+            with self.lock:
+                if f not in self.frames and f not in self.earlier or not f.raw_path:
+                    return              # another roll by now
+                src, folder = f.raw_path, self._backup_dir(b)
+            b.copy(src, os.path.join(folder, os.path.basename(src)))
+            self._write_sidecar(b)
+
+        def done():
+            with self.lock:
+                if f in self.frames or f in self.earlier:
+                    f.backed_up = True
+                    self.touch()
+        self.backup.add(job, done)
+
+    def backup_all(self):
+        """A stick was plugged in: copy what isn't on it yet."""
+        with self.lock:
+            missing = self._not_backed_up()
+        for f in missing:
+            self._backup_frame(f)
+
+    def _sidecar(self):
+        """Call with the lock held: the roll and its edits, so the scans can be developed again later."""
+        return json.dumps({
+            "roll": self.roll_name, "date": self.day, "film": self.film, "filmBase": self.film_base,
+            "frames": {os.path.basename(f.raw_path): {"number": f.number, "rotation": f.rotation, "edit": f.edit}
+                       for f in self.earlier + self.frames if f.scanned and f.raw_path},
+        }, indent=1).encode()
+
+    def _write_sidecar(self, b):
+        with self.lock:
+            if not self.backup_folder:
+                return
+            folder, data = self.backup_folder, self._sidecar()
+        b.write(os.path.join(folder, "roll.json"), data)
+
+    def _sidecar_soon(self):
+        """From the saver thread: the edits changed, so roll.json on the stick is rewritten."""
+        if not (self.backup and self.backup.present and getattr(self, "_sidecar_due", False)):
+            return
+        with self.lock:
+            self._sidecar_due = False
+            if not self.backup_folder:
+                return
+        self.backup.add(self._write_sidecar)
+
+    def _rename_backup_folder(self):
+        """Call with the lock held: the roll got a new name, and so does its folder on the stick."""
+        old = self.backup_folder
+        if not (self.backup and old):
+            return
+
+        def job(b):
+            with self.lock:
+                if self.backup_folder != old:
+                    return
+                new = f"{self.day}_{safe_name(self.roll_name)}"
+            if new != old and not os.path.exists(b.path(new)):
+                got = b.rename(old, new)
+                with self.lock:
+                    if self.backup_folder == old:
+                        self.backup_folder = got
+                        self.touch()
+        self.backup.add(job)
+
+    def eject_backup(self):
+        return bool(self.backup) and self.backup.eject()
+
+    def _kept(self, make, name):
+        """Call with the lock held: `make`, which also leaves a copy of what it made in the roll's
+        Export folder on the backup stick. A failed copy never holds up the download."""
+        b = self.backup
+        if not b:
+            return make
+
+        def run():
+            data = make()
+            if b.present and not b.ejecting:
+                try:
+                    with self.lock:
+                        folder = self._backup_dir(b)
+                    b.write(os.path.join(folder, "Export", name), data)
+                except (BackupError, OSError) as e:
+                    with self.lock:
+                        self.message = f"Exported, but {name} isn't on the backup stick: {getattr(e, 'strerror', None) or e}"
+                        self.touch()
+            return data
+        return run
 
     # Files
 
@@ -395,11 +516,13 @@ class Controller:
             for f in frames:
                 stem = self.stem(f)
                 look = (f.raw_path, f.rotation, imaging.params(analysis, dict(f.edit), self.film), max_edge, quality)
-                photos[f.number] = lambda look=look: self._render("jpeg", *look)
+                photos[f.number] = self._kept(lambda look=look: self._render("jpeg", *look), f"{stem}.jpg")
                 for fmt in formats:
                     name, mime = {"jpeg": (f"{stem}.jpg", "image/jpeg"), "tiff": (f"{stem}.tif", "image/tiff"),
                                   "raw": (f"{stem}_raw.tif", "image/tiff")}[fmt]
-                    files.append((name, mime, lambda fmt=fmt, look=look: self._render(fmt, *look)))
+                    make = lambda fmt=fmt, look=look: self._render(fmt, *look)
+                    # The raw scan is on the backup stick already; the finished photos get a copy.
+                    files.append((name, mime, make if fmt == "raw" else self._kept(make, name)))
             e = Export(secrets.token_urlsafe(9), safe_name(self.roll_name).replace(" ", ""), frames, files, photos)
             self.exports[e.id] = e
             for old in list(self.exports)[:-8]:
@@ -456,8 +579,9 @@ class Controller:
             def fr(f):
                 return {"number": f.number, "position": f.position, "phase": f.phase, "skipped": f.skipped,
                         "rotation": f.rotation, "edit": f.edit, "fullSize": f.full_size, "raw": f.raw_path,
-                        "exposure": f.exposure, "focus": f.focus}
-            data = {"day": self.day, "name": self.roll_name, "folder": self.roll_folder, "film": self.film,
+                        "exposure": f.exposure, "focus": f.focus, "backedUp": f.backed_up}
+            data = {"day": self.day, "name": self.roll_name, "folder": self.roll_folder,
+                    "backupFolder": self.backup_folder, "film": self.film,
                     "filmBase": self.film_base, "baseSource": self.base_source, "settings": self.settings,
                     "extraWarmup": self.extra_warmup, "strip": self.strip_number,
                     "frames": [fr(f) for f in self.frames], "earlier": [fr(f) for f in self.earlier]}
@@ -474,6 +598,7 @@ class Controller:
         except (OSError, ValueError):
             return
         self.day, self.roll_name, self.roll_folder = d["day"], d["name"], d.get("folder")
+        self.backup_folder = d.get("backupFolder")
         self.film, self.film_base, self.base_source = d["film"], d.get("filmBase"), d.get("baseSource", "measured")
         self.settings.update(d.get("settings", {}))
         self.extra_warmup = d.get("extraWarmup", 2)
@@ -483,6 +608,7 @@ class Controller:
             f = Frame(x["number"], x["position"])
             f.skipped, f.rotation, f.edit = x["skipped"], x["rotation"], {**DEFAULT_EDIT, **x["edit"]}
             f.full_size, f.raw_path, f.exposure, f.focus = x["fullSize"], x["raw"], x["exposure"], x["focus"]
+            f.backed_up = x.get("backedUp", False)
             # Only finished scans survive a restart; the holder may have changed meanwhile.
             if x["phase"] in ("scanned", "exported") and f.raw_path and os.path.exists(f.raw_path):
                 f.phase = x["phase"]
@@ -495,6 +621,10 @@ class Controller:
 
     def run(self):
         threading.Thread(target=self._saver, daemon=True).start()
+        if self.backup:
+            self.backup.on_arrival = self.backup_all
+            if self.backup.present:
+                self.backup_all()
         while True:
             try:
                 self._connect()
@@ -521,6 +651,7 @@ class Controller:
                 self.save()
             except OSError:
                 pass
+            self._sidecar_soon()
 
     def _wait_for(self, command):
         while self.commands.get() != command:
@@ -698,5 +829,6 @@ class Controller:
             f.exposure, f.focus = r.exposure, r.focus
             f.source = proxy
             f.source_version = next(_versions)
+            self._backup_frame(f)       # queued before the page hears it's done
             f.phase = "scanned"
             self.touch()

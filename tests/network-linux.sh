@@ -71,6 +71,26 @@ systemctl is-enabled zramswap
 grep -q '^ALGO=zstd' /etc/default/zramswap
 curl -fsS http://localhost/ | grep -q '<title>Dual Scan'
 curl -fsS http://localhost/api/state | python3 -c 'import json, sys; n = json.load(sys.stdin)["network"]; print(n); assert n["name"] == "Home"'
+
+# A USB stick named Backup (here a file on a loop device) is mounted for Dual Scan, which sees
+# it, and Eject from the page unmounts it.
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends exfatprogs >/dev/null
+truncate -s 64M "$T/usb.img"
+mkfs.exfat -L Backup "$T/usb.img" >/dev/null
+LOOP=$(losetup -f --show "$T/usb.img")
+for _ in $(seq 20); do findmnt /media/backup >/dev/null && break; sleep 1; done
+findmnt /media/backup
+sudo -u dualscan touch /media/backup/written-by-dualscan
+backup() { curl -fsS http://localhost/api/state | python3 -c 'import json, sys; b = json.load(sys.stdin)["backup"]; print(b); assert b["present"] == ('"$1"')'; }
+for _ in $(seq 10); do backup True && break; sleep 1; done
+backup True
+curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' http://localhost/api/backup/eject
+for _ in $(seq 20); do findmnt /media/backup >/dev/null || break; sleep 1; done
+! findmnt /media/backup
+for _ in $(seq 10); do backup False && break; sleep 1; done
+backup False
+! sudo -u dualscan touch /media/backup/on-the-emmc
+losetup -d "$LOOP"
 systemctl stop dualscan
 nmcli connection modify dualscan-direct wifi-sec.psk "portra 400"
 
